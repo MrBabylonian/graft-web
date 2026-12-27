@@ -1,0 +1,458 @@
+// Delegated event dispatch: reconciler-level tests proving the
+// capture-phase contract without a browser. One listener per event
+// type on the mount root, lookup by element ID and event type.
+#include <gtest/gtest.h>
+#include <vector>
+#include <string>
+#include <memory>
+
+#include "fake_dom.hpp"
+#include "graft/builder.hpp"
+#include "graft/reconciler.hpp"
+#include "graft/component.hpp"
+#include "graft/event.hpp"
+#include "graft/state.hpp"
+
+using namespace graft;
+using graft::test::FakeDom;
+
+namespace {
+
+// One mounted click target plus its handler bookkeeping.
+struct ClickHarness {
+  explicit ClickHarness(FakeDom& dom, Node tree) : reconciler(dom) {
+    auto parent_result = dom.create_element("main", std::nullopt);
+    EXPECT_TRUE(parent_result.has_value());
+    mount_result = reconciler.mount(std::move(tree), *parent_result);
+  }
+
+  Reconciler reconciler;
+  std::expected<DomNodeId, DomError> mount_result;
+};
+
+Node button_tree(int& click_count, int& input_count, std::optional<std::string>* last_value) {
+  return Node{ElementNode{
+      .tag_name = "div",
+      .event_bindings = {
+          EventBinding{
+              .event_name = "click",
+              .handler = make_handler([&click_count] { ++click_count; }),
+          },
+          EventBinding{
+              .event_name = "input",
+              .handler = make_handler(
+                  [last_value](Event event) { *last_value = event.target_value(); }),
+          },
+      },
+      .children = {
+          Node{ElementNode{
+              .tag_name = "button",
+              .event_bindings = {
+                  EventBinding{
+                      .event_name = "click",
+                      .handler = make_handler([&input_count] { ++input_count; }),
+                  },
+              },
+              .children = {Node{TextNode{"go"}}},
+          }},
+      },
+  }};
+}
+
+}  // namespace
+
+TEST(EventDispatch, ListenerAttachesOncePerEventTypeOnRoot) {
+  FakeDom fake_dom;
+  int click_count{0};
+  int input_count{0};
+  std::optional<std::string> last_value;
+  ClickHarness harness{fake_dom, button_tree(click_count, input_count, &last_value)};
+  ASSERT_TRUE(harness.mount_result.has_value());
+
+  // The div is the content root: it carries both listeners. The
+  // button's click rides the same div-level listener; no extra
+  // listener exists on the button.
+  const auto* root_node = fake_dom.find_node(*harness.mount_result);
+  ASSERT_NE(root_node, nullptr);
+  EXPECT_EQ(root_node->listener_types, (std::vector<std::string>{"click", "input"}));
+
+  const DomNodeId button_id = root_node->child_ids.front();
+  const auto* button_node = fake_dom.find_node(button_id);
+  ASSERT_NE(button_node, nullptr);
+  EXPECT_TRUE(button_node->listener_types.empty());
+}
+
+TEST(EventDispatch, DispatchFromRootReachesDeepElementHandler) {
+  FakeDom fake_dom;
+  int click_count{0};
+  int input_count{0};
+  std::optional<std::string> last_value;
+  ClickHarness harness{fake_dom, button_tree(click_count, input_count, &last_value)};
+  ASSERT_TRUE(harness.mount_result.has_value());
+
+  const DomNodeId root_id = *harness.mount_result;
+  const auto* root_node = fake_dom.find_node(root_id);
+  const DomNodeId button_id = root_node->child_ids.front();
+
+  // A capture-phase click on the button bubbles up to the root
+  // listener, which resolves the binding through the button.
+  harness.reconciler.dispatch_event("click", button_id, Event{std::nullopt});
+  EXPECT_EQ(input_count, 1);
+  EXPECT_EQ(click_count, 0);
+
+  // An input event on the root itself fires the root's input
+  // binding with the event data.
+  harness.reconciler.dispatch_event("input", root_id, Event{std::string{"typed"}});
+  EXPECT_EQ(last_value, std::optional<std::string>{"typed"});
+}
+
+TEST(EventDispatch, UnknownEventTypeAndElementAreNoOps) {
+  FakeDom fake_dom;
+  int click_count{0};
+  int input_count{0};
+  std::optional<std::string> last_value;
+  ClickHarness harness{fake_dom, button_tree(click_count, input_count, &last_value)};
+  ASSERT_TRUE(harness.mount_result.has_value());
+
+  harness.reconciler.dispatch_event("keydown", *harness.mount_result, Event{std::nullopt});
+  EXPECT_EQ(click_count, 0);
+  EXPECT_EQ(input_count, 0);
+
+  // An element outside the mounted tree has no bindings.
+  auto stranger = fake_dom.create_element("aside", std::nullopt);
+  ASSERT_TRUE(stranger.has_value());
+  harness.reconciler.dispatch_event("click", *stranger, Event{std::nullopt});
+  EXPECT_EQ(click_count, 0);
+}
+
+TEST(EventDispatch, UpdateRebindsHandlerAndDetachesOldBinding) {
+  FakeDom fake_dom;
+  int click_count{0};
+  int replacement_count{0};
+  std::optional<std::string> last_value;
+
+  auto tree = [&click_count, &replacement_count](bool use_replacement) {
+    return Node{ElementNode{
+        .tag_name = "button",
+        .event_bindings = {
+            EventBinding{
+                .event_name = "click",
+                .handler = use_replacement
+                               ? EventHandler{std::function<void()>{[&replacement_count] {
+                                     ++replacement_count;
+                                 }}}
+                               : EventHandler{std::function<void()>{[&click_count] {
+                                     ++click_count;
+                                 }}},
+                .passive = false,
+            },
+        },
+        .children = {Node{TextNode{"go"}}},
+    }};
+  };
+
+  Reconciler reconciler{fake_dom};
+  auto parent_result = fake_dom.create_element("main", std::nullopt);
+  ASSERT_TRUE(parent_result.has_value());
+  ASSERT_TRUE(reconciler.mount(tree(false), *parent_result).has_value());
+  const DomNodeId button_id = fake_dom.find_node(*parent_result)->child_ids.front();
+
+  reconciler.dispatch_event("click", button_id, Event{std::nullopt});
+  EXPECT_EQ(click_count, 1);
+  EXPECT_EQ(replacement_count, 0);
+
+  // Handlers cannot be compared, so an element that has them is
+  // patched even when nothing else about it changed.
+  ASSERT_TRUE(reconciler.update(tree(true)).has_value());
+
+  reconciler.dispatch_event("click", button_id, Event{std::nullopt});
+  EXPECT_EQ(replacement_count, 1);
+  EXPECT_EQ(click_count, 1);
+}
+
+TEST(EventDispatch, RemoveThenRemountRegistersListenersAgain) {
+  FakeDom fake_dom;
+  int click_count{0};
+  std::optional<std::string> last_value;
+  int unused_input{0};
+  Reconciler reconciler{fake_dom};
+  auto parent_result = fake_dom.create_element("main", std::nullopt);
+  ASSERT_TRUE(parent_result.has_value());
+  auto first_mount = reconciler.mount(button_tree(click_count, unused_input, &last_value), *parent_result);
+  ASSERT_TRUE(first_mount.has_value());
+
+  ASSERT_TRUE(reconciler.remove().has_value());
+  // A fresh mount on the same reconciler must attach listeners again;
+  // stale bookkeeping from the removed mount must not suppress it.
+  auto second_mount = reconciler.mount(button_tree(click_count, unused_input, &last_value), *parent_result);
+  ASSERT_TRUE(second_mount.has_value());
+
+  const DomNodeId root_id = *second_mount;
+  const DomNodeId button_id = fake_dom.find_node(root_id)->child_ids.front();
+  reconciler.dispatch_event("click", button_id, Event{std::nullopt});
+  EXPECT_EQ(unused_input, 1);
+  EXPECT_EQ(click_count, 0);
+}
+
+TEST(EventDispatch, SameTagUpdateWithSwappedHandlerRebinds) {
+  FakeDom fake_dom;
+  int first_count{0};
+  int second_count{0};
+
+  auto tree = [](std::function<void()> handler) {
+    return Node{ElementNode{
+        .tag_name = "button",
+        .event_bindings = {
+            EventBinding{
+                .event_name = "click",
+                .handler = EventHandler{std::function<void()>{std::move(handler)}},
+                .passive = false,
+            },
+        },
+        .children = {Node{TextNode{"go"}}},
+    }};
+  };
+
+  Reconciler reconciler{fake_dom};
+  auto parent_result = fake_dom.create_element("main", std::nullopt);
+  ASSERT_TRUE(parent_result.has_value());
+  ASSERT_TRUE(reconciler.mount(tree([&first_count] { ++first_count; }), *parent_result).has_value());
+  const DomNodeId button_id = fake_dom.find_node(*parent_result)->child_ids.front();
+
+  // Same tag, same attributes, same binding count, different
+  // handler: the equality check must not skip the rebinding.
+  ASSERT_TRUE(reconciler.update(tree([&second_count] { ++second_count; })).has_value());
+
+  reconciler.dispatch_event("click", button_id, Event{std::nullopt});
+  EXPECT_EQ(second_count, 1);
+  EXPECT_EQ(first_count, 0);
+}
+
+TEST(EventDispatch, DetachedElementNoLongerDispatches) {
+  FakeDom fake_dom;
+  int click_count{0};
+  int input_count{0};
+  std::optional<std::string> last_value;
+
+  Reconciler reconciler{fake_dom};
+  auto parent_result = fake_dom.create_element("main", std::nullopt);
+  ASSERT_TRUE(parent_result.has_value());
+  ASSERT_TRUE(reconciler.mount(button_tree(click_count, input_count, &last_value), *parent_result)
+                  .has_value());
+  const DomNodeId root_id = *parent_result;
+  const DomNodeId button_id = fake_dom.find_node(root_id)->child_ids.front();
+
+  ASSERT_TRUE(reconciler.remove().has_value());
+
+  reconciler.dispatch_event("click", button_id, Event{std::nullopt});
+  EXPECT_EQ(click_count, 0);
+}
+TEST(EventDispatch, BrowserClickReachesNestedElementWithOwnHandler) {
+  FakeDom fake_dom;
+  int button_click_count{0};
+
+  Reconciler reconciler{fake_dom};
+  auto parent_result = fake_dom.create_element("main", std::nullopt);
+  ASSERT_TRUE(parent_result.has_value());
+  Node tree = element("div")
+                   .child(element("button")
+                              .event("click", [&button_click_count] { ++button_click_count; })
+                              .child(text_node("go"))
+                              .build())
+                   .build();
+  ASSERT_TRUE(reconciler.mount(std::move(tree), *parent_result).has_value());
+
+  const DomNodeId root_id = fake_dom.find_node(*parent_result)->child_ids.front();
+  const DomNodeId button_id = fake_dom.find_node(root_id)->child_ids.front();
+  fake_dom.fire_browser_event(button_id, "click");
+
+  EXPECT_EQ(button_click_count, 1);
+}
+
+TEST(EventDispatch, AClickInAPortalHostedInsideTheAppFiresItsHandlerOnce) {
+  FakeDom fake_dom;
+  int root_click_count{0};
+  int button_click_count{0};
+
+  auto parent_result = fake_dom.create_element("main", std::nullopt);
+  ASSERT_TRUE(parent_result.has_value());
+  auto host_result = fake_dom.create_element("section", std::nullopt);
+  ASSERT_TRUE(host_result.has_value());
+
+  Reconciler reconciler{fake_dom};
+  Node tree = element("div")
+                  .event("click", [&root_click_count] { ++root_click_count; })
+                  .child(portal(element("button")
+                                    .event("click", [&button_click_count] { ++button_click_count; })
+                                    .build(),
+                                *host_result))
+                  .build();
+  ASSERT_TRUE(reconciler.mount(std::move(tree), *parent_result).has_value());
+  // The portal's host sits inside the app's own element, so both
+  // capture listeners see a click on the button.
+  const DomNodeId root_id = fake_dom.find_node(*parent_result)->child_ids.front();
+  ASSERT_TRUE(fake_dom.append_child(root_id, *host_result).has_value());
+
+  const DomNodeId button_id = fake_dom.find_node(*host_result)->child_ids.front();
+  fake_dom.fire_browser_event(button_id, "click");
+  EXPECT_EQ(button_click_count, 1);
+  EXPECT_EQ(root_click_count, 0);
+
+  fake_dom.fire_browser_event(*host_result, "click");
+  EXPECT_EQ(button_click_count, 1);
+  EXPECT_EQ(root_click_count, 1);
+}
+
+// With the default strategy a state change renders at once, which
+// replaces the very handler that made it.
+TEST(EventDispatch, AHandlerMayUseItsCapturesAfterSettingState) {
+  FakeDom fake_dom;
+  const DomNodeId host = *fake_dom.create_element("main", std::nullopt);
+  std::vector<std::string> log;
+  auto body = [&log] {
+    const auto count = use_state<int>(0);
+    const std::string label = "clicked while the count was " + std::to_string(count.get());
+    return element("button")
+        .event("click", [count, label, &log] {
+          count.set(count.get() + 1);
+          log.push_back(label);
+        })
+        .child(text_node(std::to_string(count.get())))
+        .build();
+  };
+  Reconciler reconciler{fake_dom};
+  ASSERT_TRUE(reconciler.mount(component_of(body), host).has_value());
+  const DomNodeId button = fake_dom.find_node(host)->child_ids.front();
+
+  fake_dom.fire_browser_event(button, "click");
+  fake_dom.fire_browser_event(button, "click");
+
+  EXPECT_EQ(fake_dom.describe(host), "<main><button>'2'</button></main>");
+  EXPECT_EQ(log, (std::vector<std::string>{"clicked while the count was 0",
+                                           "clicked while the count was 1"}));
+}
+
+TEST(EventDispatch, OneEventThatSetsTwoStatesRendersOnce) {
+  FakeDom fake_dom;
+  const DomNodeId host = *fake_dom.create_element("main", std::nullopt);
+  int render_count = 0;
+  auto body = [&render_count] {
+    ++render_count;
+    const auto first = use_state<int>(0);
+    const auto second = use_state<int>(0);
+    return element("button")
+        .event("click", [first, second] {
+          first.set(1);
+          second.set(2);
+        })
+        .child(text_node(std::to_string(first.get() + second.get())))
+        .build();
+  };
+  Reconciler reconciler{fake_dom};
+  ASSERT_TRUE(reconciler.mount(component_of(body), host).has_value());
+
+  fake_dom.fire_browser_event(fake_dom.find_node(host)->child_ids.front(), "click");
+
+  EXPECT_EQ(render_count, 2);
+  EXPECT_EQ(fake_dom.describe(host), "<main><button>'3'</button></main>");
+}
+
+TEST(EventDispatch, AnElementWithoutAHandlerForTheEventDoesNotSwallowIt) {
+  FakeDom fake_dom;
+  const DomNodeId host = *fake_dom.create_element("main", std::nullopt);
+  int clicks{0};
+  int hovers{0};
+  Reconciler reconciler{fake_dom};
+  ASSERT_TRUE(reconciler
+                  .mount(element("button")
+                             .event("click", [&clicks] { ++clicks; })
+                             .child(element("span")
+                                        .event("mouseover", [&hovers] { ++hovers; })
+                                        .child(text_node("go"))
+                                        .build())
+                             .build(),
+                         host)
+                  .has_value());
+  const DomNodeId button = fake_dom.find_node(host)->child_ids.front();
+  const DomNodeId span = fake_dom.find_node(button)->child_ids.front();
+
+  fake_dom.fire_browser_event(span, "click");
+
+  EXPECT_EQ(clicks, 1);
+  EXPECT_EQ(hovers, 0);
+}
+
+TEST(EventDispatch, WhatAHandlerAsksOfTheEventReachesTheDom) {
+  FakeDom fake_dom;
+  const DomNodeId host = *fake_dom.create_element("main", std::nullopt);
+  Reconciler reconciler{fake_dom};
+  ASSERT_TRUE(reconciler
+                  .mount(element("a")
+                             .event("click",
+                                    [](Event& event) {
+                                      event.prevent_default();
+                                      event.stop_propagation();
+                                    })
+                             .build(),
+                         host)
+                  .has_value());
+
+  fake_dom.fire_browser_event(fake_dom.find_node(host)->child_ids.front(), "click");
+
+  EXPECT_EQ(fake_dom.prevented_defaults(), 1);
+  EXPECT_EQ(fake_dom.stopped_propagations(), 1);
+}
+
+TEST(EventDispatch, AnEventThatDoesNotBubbleReachesOnlyItsTarget) {
+  FakeDom fake_dom;
+  const DomNodeId host = *fake_dom.create_element("main", std::nullopt);
+  int leaves{0};
+  int other_leaves{0};
+  Reconciler reconciler{fake_dom};
+  ASSERT_TRUE(reconciler
+                  .mount(element("div")
+                             .event("mouseleave", [&leaves] { ++leaves; })
+                             .child(element("button")
+                                        .event("mouseleave", [&other_leaves] { ++other_leaves; })
+                                        .build())
+                             .child(element("p").build())
+                             .build(),
+                         host)
+                  .has_value());
+  const DomNodeId div = fake_dom.find_node(host)->child_ids.front();
+  const std::vector<DomNodeId> children = fake_dom.find_node(div)->child_ids;
+
+  fake_dom.fire_browser_event(children.at(0), "mouseleave");
+  fake_dom.fire_browser_event(children.at(1), "mouseleave");
+
+  EXPECT_EQ(other_leaves, 1);
+  EXPECT_EQ(leaves, 0);
+}
+
+TEST(EventDispatch, BrowserClickFiresEachMatchingHandlerOnce) {
+  FakeDom fake_dom;
+  int root_click_count{0};
+  int button_click_count{0};
+
+  Reconciler reconciler{fake_dom};
+  auto parent_result = fake_dom.create_element("main", std::nullopt);
+  ASSERT_TRUE(parent_result.has_value());
+  Node tree = element("div")
+                   .event("click", [&root_click_count] { ++root_click_count; })
+                   .child(element("button")
+                              .event("click", [&button_click_count] { ++button_click_count; })
+                              .child(text_node("go"))
+                              .build())
+                   .build();
+  ASSERT_TRUE(reconciler.mount(std::move(tree), *parent_result).has_value());
+
+  const DomNodeId root_id = fake_dom.find_node(*parent_result)->child_ids.front();
+  const DomNodeId button_id = fake_dom.find_node(root_id)->child_ids.front();
+  fake_dom.fire_browser_event(button_id, "click");
+
+  // Exact-match dispatch: the button's handler runs, the ancestor's
+  // does not, and every handler runs once however many capture
+  // listeners enclose the target.
+  EXPECT_EQ(button_click_count, 1);
+  EXPECT_EQ(root_click_count, 0);
+}

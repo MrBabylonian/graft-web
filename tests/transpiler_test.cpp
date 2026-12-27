@@ -1,0 +1,665 @@
+#include <gtest/gtest.h>
+
+#include <string>
+
+#include "tools/graft-transpile/markup_parser.hpp"
+#include "tools/graft-transpile/transpiler.hpp"
+
+using namespace graft::transpile;
+using graft::TranspileErrorKind;
+
+TEST(Transpiler, EmitsButtonWithAttributeAndTextChild) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<button type=\"button\">Increment</button>}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::element(\"button\").attribute(\"type\", \"button\")"
+            ".child(graft::text_node(\"Increment\")).build()");
+}
+
+TEST(Transpiler, EmitsBareBooleanAttribute) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<input disabled />}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(), "graft::element(\"input\").boolean_attribute(\"disabled\", true).build()");
+}
+
+TEST(Transpiler, EmitsBooleanExpressionForBooleanTableName) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<input checked={is_checked} />}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::element(\"input\").boolean_attribute(\"checked\", is_checked).build()");
+}
+
+TEST(Transpiler, EmitsPlainAttributeExpressionAndEvent) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<input value={text} on:input={handler} />}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::element(\"input\").attribute(\"value\", text).event(\"input\", handler).build()");
+}
+
+TEST(Transpiler, EmitsKeyExpression) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<div key={identifier}>text</div>}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::element(\"div\").key(identifier).child(graft::text_node(\"text\")).build()");
+}
+
+TEST(Transpiler, AppliesSvgNamespaceThroughComponentChild) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<svg><Wrapper><path /></Wrapper></svg>}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::element(\"svg\", \"http://www.w3.org/2000/svg\")"
+            ".child(Wrapper(WrapperProps{.children = std::vector<graft::Node>"
+            "{graft::element(\"path\", \"http://www.w3.org/2000/svg\").build()}})).build()");
+}
+
+TEST(Transpiler, AppliesMathmlNamespaceToTheWholeMathTree) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<math><mfrac><mi>x</mi></mfrac></math>}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  const std::string mathml = "\"http://www.w3.org/1998/Math/MathML\"";
+  EXPECT_EQ(result.value(),
+            "graft::element(\"math\", " + mathml + ").child(graft::element(\"mfrac\", " + mathml +
+                ").child(graft::element(\"mi\", " + mathml +
+                ").child(graft::text_node(\"x\")).build()).build()).build()");
+}
+
+TEST(Transpiler, AppliesMathmlNamespaceThroughComponentChild) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<math><Wrapper><mi /></Wrapper></math>}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  const std::string mathml = "\"http://www.w3.org/1998/Math/MathML\"";
+  EXPECT_EQ(result.value(),
+            "graft::element(\"math\", " + mathml +
+                ").child(Wrapper(WrapperProps{.children = std::vector<graft::Node>"
+                "{graft::element(\"mi\", " + mathml + ").build()}})).build()");
+}
+
+TEST(Transpiler, ForeignObjectContentIsHtmlAgain) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<svg><foreignObject><div /></foreignObject></svg>}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  const std::string svg = "\"http://www.w3.org/2000/svg\"";
+  EXPECT_EQ(result.value(), "graft::element(\"svg\", " + svg + ").child(graft::element(\"foreignObject\", " +
+                                svg + ").child(graft::element(\"div\").build()).build()).build()");
+}
+
+TEST(Transpiler, StaticXmlnsSetsTheElementNamespace) {
+  const Transpiler transpiler;
+  const auto result =
+      transpiler.transpile("@markup{<g xmlns=\"http://www.w3.org/2000/svg\"><path /></g>}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::element(\"g\", \"http://www.w3.org/2000/svg\")"
+            ".attribute(\"xmlns\", \"http://www.w3.org/2000/svg\")"
+            ".child(graft::element(\"path\", \"http://www.w3.org/2000/svg\").build()).build()");
+}
+
+TEST(Transpiler, AnUnknownXmlnsDoesNotReachChildren) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<div xmlns=\"urn:example\"><p /></div>}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::element(\"div\", \"urn:example\").attribute(\"xmlns\", \"urn:example\")"
+            ".child(graft::element(\"p\").build()).build()");
+}
+
+TEST(Transpiler, KeepsGreaterThanInTextAndEscapesText) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<p>a > b \"quoted\"</p>}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::element(\"p\").child(graft::text_node(\"a > b \\\"quoted\\\"\")).build()");
+}
+
+TEST(Transpiler, KeepsApostropheInText) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<p>it's fine</p>}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::element(\"p\").child(graft::text_node(\"it's fine\")).build()");
+}
+
+TEST(Transpiler, KeepsUrlSlashesInText) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<p>http://example.com</p>}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::element(\"p\").child(graft::text_node(\"http://example.com\")).build()");
+}
+
+TEST(Transpiler, KeepsBlockCommentMarkerInText) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<p>a /* b</p>}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::element(\"p\").child(graft::text_node(\"a /* b\")).build()");
+}
+
+TEST(Transpiler, KeepsClosingBraceInText) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<p>a } b</p>}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::element(\"p\").child(graft::text_node(\"a } b\")).build()");
+}
+
+TEST(Transpiler, KeepsClosingBraceInNestedText) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<div><p>}</p><span>ok</span></div>}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::element(\"div\")"
+            ".child(graft::element(\"p\").child(graft::text_node(\"}\")).build())"
+            ".child(graft::element(\"span\").child(graft::text_node(\"ok\")).build()).build()");
+}
+
+TEST(Transpiler, KeepsClosingBraceInSvgText) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<svg><text>a } b</text></svg>}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::element(\"svg\", \"http://www.w3.org/2000/svg\")"
+            ".child(graft::element(\"text\", \"http://www.w3.org/2000/svg\")"
+            ".child(graft::text_node(\"a } b\")).build()).build()");
+}
+
+TEST(Transpiler, EmitsProvideWithNestedType) {
+  const Transpiler transpiler;
+  const auto result =
+      transpiler.transpile("@markup{<Provide<std::vector<int>> value={values} />}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::provide_value<std::vector<int>>(values, std::vector<graft::Node>{})");
+}
+
+TEST(Transpiler, RejectsUnterminatedAttributeStringThroughTranspiler) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<p title=\"oops>x</p>}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnterminatedString);
+  EXPECT_NE(result.error().message().find("byte offset 17"), std::string::npos);
+}
+
+TEST(Transpiler, RejectsUnterminatedExpressionChildThroughTranspiler) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<p>{count");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnterminatedExpression);
+  EXPECT_NE(result.error().message().find("byte offset 11"), std::string::npos);
+}
+
+TEST(Transpiler, RejectsUnterminatedCharLiteralInExpressionThroughTranspiler) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<p>{'a}</p>}");
+  ASSERT_FALSE(result.has_value());
+  // An unterminated char literal is reported as an unterminated
+  // expression, matching MarkupParser::parse_expression.
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnterminatedExpression);
+}
+
+TEST(Transpiler, EmitsExpressionChildVerbatim) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<div>{count}</div>}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(), "graft::element(\"div\").child(count).build()");
+}
+
+TEST(Transpiler, AppliesSvgNamespaceToAllDescendants) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<svg><g><path /></g></svg>}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::element(\"svg\", \"http://www.w3.org/2000/svg\")"
+            ".child(graft::element(\"g\", \"http://www.w3.org/2000/svg\")"
+            ".child(graft::element(\"path\", \"http://www.w3.org/2000/svg\").build()).build())"
+            ".build()");
+}
+
+TEST(Transpiler, ReturnsSourceWithoutHtmlBlockUnchanged) {
+  const Transpiler transpiler;
+  const std::string source = "Node make_node() { return text_node(\"plain\"); }\n";
+  const auto result = transpiler.transpile(source);
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(), source);
+}
+
+TEST(Transpiler, LeavesHtmlBlockInsideStringLiteralUntouched) {
+  const Transpiler transpiler;
+  const std::string source = "const char* sample = \"@markup{<p>nope</p>}\";";
+  const auto result = transpiler.transpile(source);
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(), source);
+}
+
+TEST(Transpiler, LeavesHtmlBlockInsideCommentsUntouched) {
+  const Transpiler transpiler;
+  const std::string source = "// @markup{<p>nope</p>}\n/* @markup{<p>nope</p>} */\n";
+  const auto result = transpiler.transpile(source);
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(), source);
+}
+
+TEST(Transpiler, BalancesBracesInsideExpressionStringLiteral) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<p>{label(\"}\")}</p>}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::element(\"p\").child(label(\"}\")).build()");
+}
+
+TEST(Transpiler, TranspilesMultipleBlocksInOneSource) {
+  const Transpiler transpiler;
+  const auto result =
+      transpiler.transpile("auto first = @markup{<p>one</p>}; auto second = @markup{<p>two</p>};");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "auto first = graft::element(\"p\").child(graft::text_node(\"one\")).build(); "
+            "auto second = graft::element(\"p\").child(graft::text_node(\"two\")).build();");
+}
+
+TEST(Transpiler, RejectsDuplicateAttribute) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<p id=\"one\" id=\"two\">x</p>}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::DuplicateAttribute);
+  EXPECT_NE(result.error().message().find("byte offset 20"), std::string::npos);
+}
+
+TEST(Transpiler, RejectsSecondKey) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<p key={first} key={second}>x</p>}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::DuplicateAttribute);
+}
+
+TEST(Transpiler, RejectsUnterminatedHtmlBlockAtEndOfFile) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<p>never closed");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnterminatedTag);
+  EXPECT_NE(result.error().message().find("byte offset 0"), std::string::npos);
+}
+
+TEST(MarkupParser, RejectsUnterminatedExpression) {
+  const MarkupParser parser{"<p>{count</p>", 0};
+  const auto result = parser.parse();
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnterminatedExpression);
+}
+
+TEST(MarkupParser, RejectsUnterminatedString) {
+  const MarkupParser parser{"<p title=\"oops>x</p>", 0};
+  const auto result = parser.parse();
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnterminatedString);
+  EXPECT_NE(result.error().message().find("byte offset 9"), std::string::npos);
+}
+
+TEST(Transpiler, ReportsOffsetAfterLeadingCode) {
+  const Transpiler transpiler;
+  const auto result =
+      transpiler.transpile("auto a = 1; @markup{<p id=\"one\" id=\"two\">x</p>}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::DuplicateAttribute);
+  EXPECT_NE(result.error().message().find("byte offset 32"), std::string::npos);
+}
+
+TEST(Transpiler, RejectsGenericNonProviderTag) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<Widget<int> value={n} />}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnsupportedTag);
+}
+
+TEST(Transpiler, EscapesRawControlCharactersInAttributeString) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<p title=\"one\ntwo\">x</p>}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::element(\"p\").attribute(\"title\", \"one\\ntwo\")"
+            ".child(graft::text_node(\"x\")).build()");
+}
+
+TEST(Transpiler, EmitsComponentWithMixedAttributes) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<Counter count={number} label=\"Hi\" active />}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "Counter(CounterProps{.count = number, .label = std::string{\"Hi\"}, .active = true})");
+}
+
+TEST(Transpiler, EmitsComponentChildrenLast) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<Counter count={number}>child text</Counter>}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "Counter(CounterProps{.count = number, .children = std::vector<graft::Node>"
+            "{graft::text_node(\"child text\")}})");
+}
+
+TEST(Transpiler, EmitsChildrenAttributeLast) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<Counter children={nodes} count={n} />}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(), "Counter(CounterProps{.count = n, .children = nodes})");
+}
+
+TEST(Transpiler, DoesNotTreatDigitSeparatorAsCharacterLiteral) {
+  const Transpiler transpiler;
+  const auto result =
+      transpiler.transpile("auto n = 1'000; auto node = @markup{<p>x</p>};");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "auto n = 1'000; auto node = graft::element(\"p\")"
+            ".child(graft::text_node(\"x\")).build();");
+}
+
+TEST(Transpiler, DoesNotTreatHexDigitSeparatorAsCharacterLiteral) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("auto value = 0xDE'AD; auto node = @markup{<p>x</p>};");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "auto value = 0xDE'AD; auto node = graft::element(\"p\")"
+            ".child(graft::text_node(\"x\")).build();");
+}
+
+TEST(Transpiler, DoesNotTreatHexDigitSeparatorInsideExpression) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<p>{value(0xDE'AD)}</p>}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(), "graft::element(\"p\").child(value(0xDE'AD)).build()");
+}
+
+TEST(Transpiler, DoesNotTreatMultiSeparatorHexAsCharacterLiteral) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("auto value = 0xAB'CD'EF; auto node = @markup{<p>x</p>};");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "auto value = 0xAB'CD'EF; auto node = graft::element(\"p\")"
+            ".child(graft::text_node(\"x\")).build();");
+}
+
+TEST(Transpiler, DoesNotTreatUppercaseHexDigitSeparatorInsideExpression) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<p>{value(0XAB'CD'EF)}</p>}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(), "graft::element(\"p\").child(value(0XAB'CD'EF)).build()");
+}
+
+TEST(Transpiler, AcceptsWhitespaceBeforeProvideType) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<Provide<Theme> value={theme} />}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::provide_value<Theme>(theme, std::vector<graft::Node>{})");
+}
+
+TEST(Transpiler, RejectsStringValuedChildrenAttribute) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<Wrapper children=\"nodes\" />}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnsupportedAttribute);
+}
+
+TEST(Transpiler, RejectsBareChildrenAttribute) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<Wrapper children />}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnsupportedAttribute);
+}
+
+TEST(Transpiler, Rejects129NestedSelfClosingElements) {
+  std::string source = "@markup{";
+  for (int nesting = 0; nesting < 128; ++nesting) {
+    source += "<div>";
+  }
+  source += "<div />";
+  for (int nesting = 0; nesting < 128; ++nesting) {
+    source += "</div>";
+  }
+  source += "}";
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(source);
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnexpectedToken);
+}
+
+TEST(Transpiler, RejectsChildrenAttributeWithMarkupChildren) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<Wrapper children={nodes}>inner</Wrapper>}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::DuplicateAttribute);
+}
+
+TEST(Transpiler, RejectsNestingDeeperThan128Elements) {
+  std::string source = "@markup{";
+  for (int nesting = 0; nesting < 129; ++nesting) {
+    source += "<div>";
+  }
+  source += "x";
+  for (int nesting = 0; nesting < 129; ++nesting) {
+    source += "</div>";
+  }
+  source += "}";
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(source);
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnexpectedToken);
+}
+
+TEST(Transpiler, AcceptsExactly128NestedElements) {
+  std::string source = "@markup{";
+  for (int nesting = 0; nesting < 128; ++nesting) {
+    source += "<div>";
+  }
+  source += "x";
+  for (int nesting = 0; nesting < 128; ++nesting) {
+    source += "</div>";
+  }
+  source += "}";
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(source);
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_TRUE(result.value().starts_with("graft::element(\"div\")"));
+}
+
+TEST(Transpiler, RejectsLowercaseGenericTag) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<div<int> />}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnsupportedTag);
+}
+
+TEST(Transpiler, RejectsKeyOnComponent) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<Counter key={identifier} count={number} />}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnsupportedAttribute);
+}
+
+TEST(Transpiler, EmitsProvide) {
+  const Transpiler transpiler;
+  const auto result =
+      transpiler.transpile("@markup{<Provide<Theme> value={theme}><p>inside</p></Provide>}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::provide_value<Theme>(theme, std::vector<graft::Node>"
+            "{graft::element(\"p\").child(graft::text_node(\"inside\")).build()})");
+}
+
+TEST(Transpiler, RejectsSecondAttributeOnProvide) {
+  const Transpiler transpiler;
+  const auto result =
+      transpiler.transpile("@markup{<Provide<Theme> value={theme} extra={value} />}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnsupportedAttribute);
+}
+
+TEST(Transpiler, RejectsProvideWithoutValue) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<Provide<Theme> />}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnsupportedAttribute);
+}
+
+TEST(Transpiler, EmitsProvideWithEmptySelfClosingChildren) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<Provide<Theme> value={theme} />}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::provide_value<Theme>(theme, std::vector<graft::Node>{})");
+}
+
+TEST(Transpiler, EmitsProvideWithEmptyPairedChildren) {
+  const Transpiler transpiler;
+  const auto result =
+      transpiler.transpile("@markup{<Provide<Theme> value={theme}></Provide>}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::provide_value<Theme>(theme, std::vector<graft::Node>{})");
+}
+
+TEST(Transpiler, EmitsChildrenOnlyComponent) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<Wrapper>inner</Wrapper>}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "Wrapper(WrapperProps{.children = std::vector<graft::Node>"
+            "{graft::text_node(\"inner\")}})");
+}
+
+TEST(Transpiler, EmitsEmptyPropsComponent) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<Spacer />}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(), "Spacer(SpacerProps{})");
+}
+
+TEST(Transpiler, RejectsEventOnComponent) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<Counter on:click={handler} />}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnsupportedAttribute);
+}
+
+TEST(Transpiler, RejectsDuplicateComponentAttribute) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<Counter count={one} count={two} />}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::DuplicateAttribute);
+}
+
+TEST(Transpiler, RejectsDuplicateValueAttribute) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{<Provide<Theme> value={first} value={second} />}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::DuplicateAttribute);
+}
+
+TEST(Transpiler, RejectsStringValuedProvideAttribute) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<Provide<Theme> value=\"theme\" />}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnexpectedToken);
+}
+
+TEST(Transpiler, EscapesNewlineTabAndBackslashInText) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<p>one\ntwo\tthree\\four</p>}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::element(\"p\").child(graft::text_node(\"one\\ntwo\\tthree\\\\four\")).build()");
+}
+
+TEST(Transpiler, RejectsEmptyExpressionChild) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<p>{}</p>}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnexpectedToken);
+}
+
+TEST(Transpiler, RejectsEmptyExpressionAttribute) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<p title={}>x</p>}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnexpectedToken);
+}
+
+TEST(Transpiler, RejectsBlockCommentOnlyExpressionChild) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<p>{ /* x */ }</p>}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnexpectedToken);
+}
+
+TEST(Transpiler, RejectsLineCommentOnlyExpressionChild) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<p>{ // x\n}</p>}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnexpectedToken);
+}
+
+TEST(Transpiler, RejectsCommentOnlyExpressionAttribute) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<p title={ /* x */ }>y</p>}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnexpectedToken);
+}
+
+TEST(Transpiler, SkipsCommentInsideExpression) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<p>{ /* } */ count }</p>}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::element(\"p\").child(/* } */ count).build()");
+}
+
+TEST(Transpiler, BalancesBracesInsideExpressionCharLiteral) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<p>{label('}')}</p>}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::element(\"p\").child(label('}')).build()");
+}
+
+TEST(Transpiler, RejectsColonInNonEventAttributeName) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<p foo:bar=\"x\">y</p>}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnexpectedToken);
+}
+
+TEST(Transpiler, RejectsDigitStartingEventName) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<p on:1click={handler}>y</p>}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnexpectedToken);
+}
+
+TEST(Transpiler, RejectsTwoTopLevelNodes) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<p>one</p><p>two</p>}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnexpectedToken);
+}
+
+TEST(Transpiler, RejectsUnclosedVoidElement) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<input>}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnterminatedTag);
+}
+
+TEST(Transpiler, RejectsMismatchedClosingTag) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<div></span>}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnexpectedToken);
+}

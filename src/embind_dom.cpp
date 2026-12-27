@@ -1,0 +1,382 @@
+#include "graft/embind_dom.hpp"
+
+#include <emscripten/html5.h>
+#include <emscripten/bind.h>
+
+#include <charconv>
+#include <string>
+#include <system_error>
+#include <vector>
+
+#include "graft/failure_reporter.hpp"
+
+namespace graft {
+
+using emscripten::val;
+
+namespace {
+val global() {
+  return val::global();
+}
+val document() {
+  return global()["document"];
+}
+val window() {
+  return global()["window"];
+}
+
+// Inputs, text areas and selects keep what the user sees in a
+// property that stops following the attribute once they are used.
+void write_control_state(val& element, std::string_view property_name, const val& state) {
+  const val local_name = element["localName"];
+  if (local_name.isUndefined() || local_name.isNull()) {
+    return;
+  }
+  const std::string tag_name = local_name.as<std::string>();
+  const bool holds_value =
+      tag_name == "input" || tag_name == "textarea" || tag_name == "select";
+  // A file input only lets script clear it.
+  if ((property_name == "value" && holds_value &&
+       !(tag_name == "input" && element["type"].as<std::string>() == "file")) ||
+      (property_name == "checked" && tag_name == "input")) {
+    element.set(std::string{property_name}, state);
+  }
+}
+}  // namespace
+
+// The JS-event listener bodies, indexed by the id handed to the
+// EM_ASM-built JS function. embind's val(functor) returns a val with
+// an already-invalid handle in this Emscripten version, so the JS
+// side is built by hand and calls back through the exported
+// graft_fire_listener trampoline instead.
+struct ListenerEntry {
+  std::function<void(const emscripten::val& event)> body;
+};
+
+std::vector<ListenerEntry>& listener_table() {
+  static std::vector<ListenerEntry> table;
+  return table;
+}
+
+// Called from the EM_ASM-built JS function with the listener id and
+// the event's embind handle. Rebuilds the event val and dispatches.
+extern "C" {
+EMSCRIPTEN_KEEPALIVE
+void graft_fire_listener(std::int32_t listener_id, std::int32_t event_handle) {
+  auto& table = graft::listener_table();
+  if (listener_id < 0 || static_cast<std::size_t>(listener_id) >= table.size()) {
+    return;
+  }
+  emscripten::val event = emscripten::val::take_ownership(
+      reinterpret_cast<emscripten::EM_VAL>(static_cast<uintptr_t>(event_handle)));
+  // A copy: the handlers may register listeners, which moves the table.
+  const auto body = table[static_cast<std::size_t>(listener_id)].body;
+  graft::run_or_abort([&body, &event] { body(event); });
+}
+}
+
+BrowserDom::BrowserDom() = default;
+
+std::string BrowserDom::next_identity_attribute() {
+  static std::uint32_t dom_count{0};
+  return "data-graft-id-" + std::to_string(++dom_count);
+}
+
+std::expected<DomNodeId, DomError> BrowserDom::create_element(
+    std::string_view tag_name, std::optional<std::string_view> namespace_uri) {
+  val owner_document = document();
+  val element = namespace_uri
+                    ? owner_document.call<val>("createElementNS", std::string{*namespace_uri},
+                                    std::string{tag_name})
+                    : owner_document.call<val>("createElement", std::string{tag_name});
+  if (element.isUndefined() || element.isNull()) {
+    return std::unexpected(DomError{DomErrorKind::NodeNotFound, "createElement failed"});
+  }
+  return register_node(std::move(element));
+}
+
+std::expected<DomNodeId, DomError> BrowserDom::create_text(std::string_view text_content) {
+  val node = document().call<val>("createTextNode", std::string{text_content});
+  return register_node(std::move(node));
+}
+
+std::expected<emscripten::val, DomError> BrowserDom::node(DomNodeId id) const {
+  if (id.value >= registry_.size()) {
+    return std::unexpected(DomError{DomErrorKind::NodeNotFound, "unknown node id"});
+  }
+  return registry_[id.value];
+}
+
+DomNodeId BrowserDom::register_node(emscripten::val node) const {
+  registry_.push_back(std::move(node));
+  return DomNodeId{static_cast<std::uint64_t>(registry_.size() - 1)};
+}
+
+std::expected<void, DomError> BrowserDom::set_attribute(DomNodeId node_id,
+                                                         std::string_view attribute_name,
+                                                         std::string_view attribute_value) {
+  auto target = node(node_id);
+  if (!target) return std::unexpected(target.error());
+  target->call<void>("setAttribute", std::string{attribute_name}, std::string{attribute_value});
+  write_control_state(*target, attribute_name,
+                      attribute_name == "checked" ? val(true)
+                                                  : val(std::string{attribute_value}));
+  return {};
+}
+
+std::expected<void, DomError> BrowserDom::set_boolean_attribute(
+    DomNodeId node_id, std::string_view attribute_name, bool present) {
+  auto target = node(node_id);
+  if (!target) return std::unexpected(target.error());
+  if (present) {
+    target->call<void>("setAttribute", std::string{attribute_name}, std::string{});
+  } else {
+    target->call<void>("removeAttribute", std::string{attribute_name});
+  }
+  if (attribute_name == "checked") {
+    write_control_state(*target, attribute_name, val(present));
+  } else if (attribute_name == "value") {
+    write_control_state(*target, attribute_name, val(std::string{}));
+  }
+  return {};
+}
+
+std::expected<void, DomError> BrowserDom::append_child(DomNodeId parent_id, DomNodeId child_id) {
+  auto parent = node(parent_id);
+  auto child = node(child_id);
+  if (!parent) return std::unexpected(parent.error());
+  if (!child) return std::unexpected(child.error());
+  parent->call<void>("appendChild", *child);
+  return {};
+}
+
+std::expected<void, DomError> BrowserDom::insert_child(DomNodeId parent_id, DomNodeId child_id,
+                                                        std::optional<DomNodeId> sibling) {
+  auto parent = node(parent_id);
+  auto child = node(child_id);
+  if (!parent) return std::unexpected(parent.error());
+  if (!child) return std::unexpected(child.error());
+  if (sibling) {
+    auto sibling_node = node(*sibling);
+    if (!sibling_node) return std::unexpected(sibling_node.error());
+    parent->call<void>("insertBefore", *child, *sibling_node);
+  } else {
+    parent->call<void>("appendChild", *child);
+  }
+  return {};
+}
+
+std::expected<std::vector<DomChild>, DomError> BrowserDom::child_nodes(
+    DomNodeId parent_id) const {
+  auto parent = node(parent_id);
+  if (!parent) return std::unexpected(parent.error());
+  constexpr int element_node_type = 1;
+  constexpr int text_node_type = 3;
+  constexpr int comment_node_type = 8;
+  val child_list = (*parent)["childNodes"];
+  const unsigned child_count = child_list["length"].as<unsigned>();
+  std::vector<DomChild> children;
+  children.reserve(child_count);
+  for (unsigned index = 0; index < child_count; ++index) {
+    val child = child_list[index];
+    const int node_type = child["nodeType"].as<int>();
+    if (node_type != element_node_type && node_type != text_node_type &&
+        node_type != comment_node_type) {
+      continue;
+    }
+    DomChild described{.id = register_node(child)};
+    if (node_type == element_node_type) {
+      described.kind = DomChildKind::Element;
+      described.tag_name = child["localName"].as<std::string>();
+    } else {
+      described.kind = node_type == text_node_type ? DomChildKind::Text : DomChildKind::Comment;
+      described.text_content = child["data"].as<std::string>();
+    }
+    children.push_back(std::move(described));
+  }
+  return children;
+}
+
+std::expected<void, DomError> BrowserDom::remove_child(DomNodeId parent_id, DomNodeId child_id) {
+  auto parent = node(parent_id);
+  auto child = node(child_id);
+  if (!parent) return std::unexpected(parent.error());
+  if (!child) return std::unexpected(child.error());
+  // Asking the dom to remove a node that is not there throws.
+  if (!(*child)["parentNode"].strictlyEquals(*parent)) {
+    return std::unexpected(
+        DomError{DomErrorKind::ChildRemovalFailed, "node is not a child of the parent"});
+  }
+  parent->call<void>("removeChild", *child);
+  return {};
+}
+
+std::expected<std::optional<std::string>, DomError> BrowserDom::get_attribute(
+    DomNodeId node_id, std::string_view attribute_name) const {
+  auto target = node(node_id);
+  if (!target) return std::unexpected(target.error());
+  val result = target->call<val>("getAttribute", std::string{attribute_name});
+  if (result.isNull() || result.isUndefined()) {
+    return std::nullopt;
+  }
+  return std::optional<std::string>{result.as<std::string>()};
+}
+
+std::expected<void, DomError> BrowserDom::push_history(std::string_view url) {
+  window()["history"].call<void>("pushState", val::null(), std::string{url}, std::string{url});
+  return {};
+}
+
+std::expected<void, DomError> BrowserDom::replace_history(std::string_view url) {
+  window()["history"].call<void>("replaceState", val::null(), std::string{url},
+                                 std::string{url});
+  return {};
+}
+
+void BrowserDom::go_history(int steps) {
+  window()["history"].call<void>("go", emscripten::val(steps));
+}
+
+std::expected<std::string, DomError> BrowserDom::current_url() const {
+  val location = window()["location"];
+  std::string path = location["pathname"].as<std::string>();
+  std::string search = location["search"].as<std::string>();
+  if (!search.empty() && search != "null") {
+    path += search;
+  }
+  return path;
+}
+
+emscripten::val BrowserDom::body() const {
+  return document()["body"];
+}
+
+std::expected<DomNodeId, DomError> BrowserDom::body_id() {
+  val body_element = body();
+  if (body_element.isUndefined() || body_element.isNull()) {
+    return std::unexpected(DomError{DomErrorKind::NodeNotFound, "document.body is missing"});
+  }
+  return register_node(std::move(body_element));
+}
+
+std::expected<DomNodeId, DomError> BrowserDom::find_element_by_id(std::string_view element_id) {
+  val found = document().call<val>("getElementById", std::string{element_id});
+  if (found.isUndefined() || found.isNull()) {
+    return std::unexpected(DomError{DomErrorKind::NodeNotFound,
+                                    "no element with id " + std::string{element_id}});
+  }
+  return register_node(std::move(found));
+}
+
+emscripten::val BrowserDom::node_val(DomNodeId id) const {
+  auto target = node(id);
+  if (!target) return val::null();
+  return *target;
+}
+
+std::expected<std::optional<NodeIdentity>, DomError> BrowserDom::node_identity(
+    DomNodeId node_id) const {
+  auto target = node(node_id);
+  if (!target) return std::unexpected(target.error());
+  // Park the registry index on the element itself: the listener body
+  // reads it back when the event arrives, so the target lookup is a
+  // property read instead of a registry scan.
+  target->call<void>("setAttribute", identity_attribute_name_, std::to_string(node_id.value));
+  return std::optional<NodeIdentity>{NodeIdentity{node_id.value}};
+}
+
+std::expected<void, DomError> BrowserDom::set_event_listener(DomNodeId node_id,
+                                                             std::string_view event_name,
+                                                             DomEventListener listener) {
+  auto target = node(node_id);
+  if (!target) return std::unexpected(target.error());
+
+  const std::string event_name_str{event_name};
+  auto& attached = attached_listeners_[node_id][event_name_str];
+
+  // Replacement: detach the previous JS handler before parking a
+  // new one, mirroring the Dom contract that set_event_listener
+  // replaces any listener already attached for the type.
+  if (!attached.handler.isUndefined() && !attached.handler.isNull()) {
+    target->call<void>("removeEventListener", event_name_str, attached.handler, true);
+  }
+
+  // The listener is told every node from the event target upwards
+  // that carries one of this dom's identities (the attribute holds
+  // the registry index), so no registry scan is needed.
+  std::function<void(const val& event)> body = [listener,
+                                                attribute_name = identity_attribute_name_](
+                                                   const val& event) {
+    std::vector<DomNodeId> stamped_lineage;
+    // An event that does not bubble belongs to its target alone.
+    const bool bubbles = event["bubbles"].as<bool>();
+    val element = event["target"];
+    while (!element.isUndefined() && !element.isNull()) {
+      val identity_attribute =
+          element.call<val>("getAttribute", attribute_name);
+      if (!identity_attribute.isUndefined() && !identity_attribute.isNull()) {
+        // Markup the runtime did not write may carry anything here.
+        const std::string text = identity_attribute.as<std::string>();
+        const char* const text_end = text.data() + text.size();
+        std::uint64_t identity{};
+        const auto parsed = std::from_chars(text.data(), text_end, identity);
+        if (parsed.ec == std::errc{} && parsed.ptr == text_end) {
+          stamped_lineage.push_back(DomNodeId{identity});
+        }
+      }
+      element = bubbles ? element["parentElement"] : val::null();
+    }
+    // Only a text value counts: a list item's `value`, for one, is a
+    // number.
+    std::optional<std::string> value;
+    const val value_property = event["target"]["value"];
+    if (value_property.typeOf().as<std::string>() == "string") {
+      value = value_property.as<std::string>();
+    }
+    const EventOutcome outcome = listener(stamped_lineage, std::move(value));
+    if (outcome.prevents_default) {
+      event.call<void>("preventDefault");
+    }
+    if (outcome.stops_propagation) {
+      event.call<void>("stopPropagation");
+    }
+  };
+
+  // Reuse the previous slot so the parked JS function name stays
+  // stable across replacements; the table entry is overwritten in
+  // place. A fresh slot is allocated only on first attach, and the
+  // table is shared by every dom, so its size numbers them.
+  auto& table = listener_table();
+  std::int32_t slot;
+  if (attached.slot >= 0 && static_cast<std::size_t>(attached.slot) < table.size()) {
+    slot = attached.slot;
+    table[static_cast<std::size_t>(slot)] = ListenerEntry{std::move(body)};
+  } else {
+    slot = static_cast<std::int32_t>(table.size());
+    table.push_back(ListenerEntry{std::move(body)});
+    attached.slot = slot;
+  }
+
+  // The JS function calls back into the exported trampoline with the
+  // listener id and the event's embind handle. EM_ASM returns 0 for
+  // a function, so the handle comes back through globalThis keyed by
+  // the listener id — one parked function per listener, so every
+  // element gets its own handler.
+  EM_ASM({
+    const fire = Module._graft_fire_listener;
+    const slot = arguments[0];
+    globalThis["__graft_listener_fn_" + slot] = function(event) {
+      fire(slot, Emval.toHandle(event));
+    };
+  }, slot);
+  const std::string parked_name = "__graft_listener_fn_" + std::to_string(slot);
+  val handler = val::global(parked_name.c_str());
+  attached.handler = handler;
+  // The handle is all that needs the function from here on.
+  global().delete_(parked_name);
+  target->call<void>(
+      "addEventListener", event_name_str, handler, true);
+  return {};
+}
+
+}  // namespace graft

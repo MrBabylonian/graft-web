@@ -1,0 +1,254 @@
+#pragma once
+
+#include <algorithm>
+#include <any>
+#include <concepts>
+#include <cstddef>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <utility>
+#include <vector>
+
+#include "graft/dom.hpp"
+#include "graft/element_ref.hpp"
+#include "graft/scope.hpp"
+#include "graft/state.hpp"
+
+namespace graft {
+
+// A dependency list of any length, each entry compared with the
+// one at the same position in another list. Heterogeneous types are
+// fine: comparison is per entry, never across entries. The list
+// holds copies, so it can be compared after the render that built
+// it has returned. A pointer or a view copies only itself, so what
+// it refers to has to outlive the component.
+class DependencyList {
+ public:
+  DependencyList() = default;
+
+  template <typename... Dependencies>
+    requires((!std::same_as<std::decay_t<Dependencies>, DependencyList> && ...) &&
+             (std::copy_constructible<std::decay_t<Dependencies>> && ...) &&
+             (std::equality_comparable<std::decay_t<Dependencies>> && ...) &&
+             (sizeof...(Dependencies) >= 1))
+  DependencyList(Dependencies&&... dependencies) {
+    entries_.reserve(sizeof...(Dependencies));
+    (entries_.push_back(make_entry(std::forward<Dependencies>(dependencies))), ...);
+  }
+
+  [[nodiscard]] bool operator==(const DependencyList& other) const {
+    return std::ranges::equal(entries_, other.entries_, [](const Entry& left, const Entry& right) {
+      return left.equals(left.value, right.value);
+    });
+  }
+
+ private:
+  // One type-erased dependency: its value and the comparison for
+  // the value's type. Entries of different types are unequal.
+  struct Entry {
+    std::any value;
+    bool (*equals)(const std::any& left, const std::any& right);
+  };
+
+  template <typename Dependency>
+  static Entry make_entry(Dependency&& dependency) {
+    using Stored = std::decay_t<Dependency>;
+    return Entry{
+        .value = std::any{std::in_place_type<Stored>, std::forward<Dependency>(dependency)},
+        .equals = [](const std::any& left, const std::any& right) {
+          const auto* typed_left = std::any_cast<Stored>(&left);
+          const auto* typed_right = std::any_cast<Stored>(&right);
+          return typed_left != nullptr && typed_right != nullptr && *typed_left == *typed_right;
+        },
+    };
+  }
+
+  std::vector<Entry> entries_;
+};
+
+// Convenience for the empty dependency list: an effect built
+// with this runs exactly once per component lifetime.
+inline const DependencyList& no_dependencies() {
+  static const DependencyList dependencies{};
+  return dependencies;
+}
+
+// An effect body whose return value runs as cleanup: when the
+// component re-renders with changed dependencies, or is
+// destroyed, the cleanup runs before the body runs again. The
+// empty std::function means "no cleanup".
+struct EffectBody {
+  std::function<void()> run;
+  std::function<void()> cleanup;
+};
+
+// The stored slot behind one effect. It persists across renders; the
+// runtime runs it after a render pass.
+class EffectEntry {
+ public:
+  // Takes the body and dependencies of the render in progress. The
+  // body carries that render's values, so it replaces the last one.
+  // Without a list the effect runs after every render.
+  void update(std::function<EffectBody()> effect_body,
+              std::optional<DependencyList> dependencies) {
+    effect_body_ = std::move(effect_body);
+    dependencies_ = std::move(dependencies);
+  }
+
+  // Runs the effect when the list changed since the last run, after
+  // the previous run's cleanup.
+  void run();
+
+  // Runs the pending cleanup exactly once, when the component is
+  // destroyed.
+  void run_destructor();
+
+ private:
+  std::function<EffectBody()> effect_body_;
+  std::optional<DependencyList> dependencies_;
+  std::optional<DependencyList> previous_dependencies_;
+  EffectBody current_body_;
+  bool has_run_{false};
+  bool is_cleaned_up_{false};
+};
+
+// A value that persists across renders and never marks the
+// component dirty. The handle keeps the value alive; assigning
+// through it changes the value in place.
+template <typename Value>
+class Ref {
+ public:
+  explicit Ref(std::shared_ptr<Value> value) : value_(std::move(value)) {}
+
+  [[nodiscard]] Value& operator*() const { return *value_; }
+  [[nodiscard]] Value* operator->() const { return value_.get(); }
+  [[nodiscard]] const std::shared_ptr<Value>& get() const { return value_; }
+
+ private:
+  std::shared_ptr<Value> value_;
+};
+
+// Runs effect_body after every render, once the page shows what
+// was rendered, so element refs are set; under a flush strategy that
+// defers work, at the next flush, once for all the renders that
+// landed before it. The dependencies are compared
+// with the previous run's: the effect body and its cleanup only run
+// when a dependency changed. Empty dependencies mean the effect
+// runs exactly once. The hook must be called unconditionally, in
+// the same order every render. The body and what it returns run
+// after the render function has returned, so they capture anything
+// local to the render by value. A body may set state, or update or
+// destroy the app; a cleanup may set state only.
+void use_effect(std::function<EffectBody()> effect_body, DependencyList dependencies);
+
+// Runs effect_body after every render, every time.
+void use_effect(std::function<EffectBody()> effect_body);
+
+// Mutable state that persists across renders without triggering
+// one. Returns a handle keeping the value alive.
+template <typename Value, typename Initializer>
+  requires std::invocable<Initializer> && std::convertible_to<std::invoke_result_t<Initializer>, Value>
+Ref<Value> use_ref(Initializer&& initializer) {
+  ComponentScope& scope = ComponentScope::current();
+  const std::size_t hook_index = scope.next_hook_index();
+  auto& storage = scope.use_hook<std::shared_ptr<Value>>(
+      hook_index,
+      [&initializer] {
+        return std::make_shared<Value>(static_cast<Value>((initializer)()));
+      });
+  return Ref<Value>{storage};
+}
+
+// A memoized value: recomputed only when the dependency list
+// differs from the previous render's. The handle keeps the value
+// alive; dereference it for the value itself.
+template <typename MemoValue>
+class Memo {
+ public:
+  explicit Memo(std::shared_ptr<MemoValue> value) : value_(std::move(value)) {}
+
+  [[nodiscard]] const MemoValue& operator*() const { return *value_; }
+  [[nodiscard]] const MemoValue* operator->() const { return value_.get(); }
+
+ private:
+  std::shared_ptr<MemoValue> value_;
+};
+
+// Computes the value through compute_value when the dependency list
+// differs from the previous render's, and reuses the stored value
+// otherwise. The hook must be called unconditionally, in the same
+// order every render.
+template <typename MemoValue, typename Computation>
+  requires std::invocable<Computation> &&
+           std::convertible_to<std::invoke_result_t<Computation>, MemoValue>
+Memo<std::decay_t<MemoValue>> use_memo(Computation&& compute_value, DependencyList dependencies) {
+  struct MemoSlot {
+    DependencyList dependencies;
+    std::shared_ptr<MemoValue> value;
+    bool computed{false};
+  };
+
+  ComponentScope& scope = ComponentScope::current();
+  auto& slot = scope.use_hook<MemoSlot>(scope.next_hook_index(), [] { return MemoSlot{}; });
+  if (!slot.computed || slot.dependencies != dependencies) {
+    slot.value = std::make_shared<MemoValue>(static_cast<MemoValue>(compute_value()));
+    slot.dependencies = std::move(dependencies);
+    slot.computed = true;
+  }
+  return Memo<MemoValue>{slot.value};
+}
+
+// Returns the same function until the dependency list changes, then
+// the one passed in that render. What it captures by value is what
+// that render saw.
+template <typename CallbackInput, typename Callback>
+  requires std::invocable<Callback, CallbackInput>
+std::function<std::invoke_result_t<Callback, CallbackInput>(CallbackInput)> use_callback(
+    Callback&& callback, DependencyList dependencies) {
+  using Stored = std::function<std::invoke_result_t<Callback, CallbackInput>(CallbackInput)>;
+  return *use_memo<Stored>([&callback] { return Stored{std::forward<Callback>(callback)}; },
+                           std::move(dependencies));
+}
+
+// A state that changes by actions: dispatch folds one into the
+// current state and schedules a re-render of the owning component.
+// Copies share one state.
+template <typename StateValue, typename Action>
+class Reducer {
+ public:
+  Reducer() = default;
+  Reducer(State<StateValue> state, std::function<StateValue(const StateValue&, Action)> reduce)
+      : state_{std::move(state)}, reduce_{std::move(reduce)} {}
+
+  void dispatch(Action action) const {
+    if (state_.bound()) {
+      state_.set(reduce_(state_.get(), std::move(action)));
+    }
+  }
+
+  [[nodiscard]] bool bound() const { return state_.bound(); }
+  [[nodiscard]] const StateValue& get() const { return state_.get(); }
+
+ private:
+  State<StateValue> state_;
+  std::function<StateValue(const StateValue&, Action)> reduce_;
+};
+
+// State that starts as initial_state and changes through reduce.
+template <typename Action, typename StateValue, typename Reduce>
+  requires std::invocable<Reduce&, const StateValue&, Action> &&
+           std::convertible_to<std::invoke_result_t<Reduce&, const StateValue&, Action>, StateValue>
+Reducer<StateValue, Action> use_reducer(Reduce reduce, StateValue initial_state) {
+  return Reducer<StateValue, Action>{use_state<StateValue>(std::move(initial_state)),
+                                     std::move(reduce)};
+}
+
+// Returns a function that schedules a re-render of the owning
+// component, for something it shows that is not component state.
+// It does nothing once the component is gone.
+inline std::function<void()> use_rerender() {
+  return ComponentScope::current().rerender_trigger();
+}
+
+}  // namespace graft

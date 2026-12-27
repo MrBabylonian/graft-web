@@ -1,0 +1,70 @@
+#pragma once
+
+#include <expected>
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "graft/dom.hpp"
+#include "graft/error.hpp"
+#include "graft/event.hpp"
+#include "graft/node.hpp"
+
+namespace graft {
+
+// Delegated event handling for one mounted tree: one capture phase
+// listener per event type on each capture root, and the handlers of
+// every element, looked up when an event arrives.
+class EventDelegator {
+ public:
+  explicit EventDelegator(Dom& dom) : dom_{dom} {}
+
+  EventDelegator(const EventDelegator&) = delete;
+  EventDelegator& operator=(const EventDelegator&) = delete;
+
+  // Makes bindings the handlers of element_id, answered for by the
+  // listener on capture_root. An empty list leaves it with none.
+  std::expected<void, DomError> bind(DomNodeId element_id, DomNodeId capture_root,
+                                     const std::vector<EventBinding>& bindings);
+
+  // The element left the tree: drops its handlers, and the record of
+  // the listeners attached to it, which went with it.
+  void forget(DomNodeId element_id);
+
+  // Runs the handlers the target has for the event, as its listener
+  // would. State they set renders once all of them have run.
+  EventOutcome dispatch(std::string_view event_name, DomNodeId target, Event event);
+
+ private:
+  // The handlers of one element, and the node whose capture listener
+  // answers for them.
+  struct ElementBindings {
+    DomNodeId capture_root;
+    std::vector<EventBinding> bindings;
+  };
+
+  // The innermost node of the lineage with a handler for the event,
+  // when the listener on capture_root is the one that answers for it.
+  // When a portal's host sits inside another listener's element both
+  // see the event, and only one may dispatch it.
+  [[nodiscard]] std::optional<DomNodeId> bound_target(std::string_view event_name,
+                                                      const std::vector<DomNodeId>& lineage,
+                                                      DomNodeId capture_root) const;
+
+  std::expected<void, DomError> listen_on(DomNodeId capture_root, const std::string& event_name);
+
+  Dom& dom_;
+  std::map<DomNodeId, ElementBindings> bindings_;
+  // The capture roots and event types that already have a listener.
+  std::set<std::pair<DomNodeId, std::string>> listened_;
+  // Listeners the dom keeps may outlive this object; each checks this
+  // token before it touches it.
+  std::shared_ptr<void> liveness_{std::make_shared<char>(0)};
+};
+
+}  // namespace graft

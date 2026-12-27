@@ -1,0 +1,142 @@
+cmake_minimum_required(VERSION 3.24)
+project(graft-web CXX)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+option(GRAFT_BUILD_TESTS "Build native tests" ON)
+option(GRAFT_ENABLE_EMBIND "Build the Embind Dom implementation (wasm only)" OFF)
+
+add_library(graft
+  src/mounted_app.cpp
+  src/reconciler.cpp
+  src/reconciler_suspense.cpp
+  src/realized_tree.cpp
+  src/error.cpp
+  src/fetch.cpp
+  src/hooks.cpp
+  src/failure_reporter.cpp
+  src/event_delegator.cpp
+  src/render.cpp
+  src/scheduler.cpp
+  src/scope.cpp
+  src/server_renderer.cpp
+  src/transport.cpp)
+target_include_directories(graft PUBLIC include)
+target_compile_features(graft PUBLIC cxx_std_23)
+if(EMSCRIPTEN)
+  # Emscripten leaves C++ exceptions off: a throw then ends the module
+  # before any C++ code, the failure reporter included, can see it.
+  target_compile_options(graft PUBLIC "-fwasm-exceptions")
+  target_link_options(graft PUBLIC "-fwasm-exceptions")
+endif()
+
+add_library(graft_transpile_core
+  tools/graft-transpile/markup_parser.cpp
+  tools/graft-transpile/transpiler.cpp)
+target_include_directories(graft_transpile_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(graft_transpile_core PUBLIC graft)
+
+add_executable(graft-transpile tools/graft-transpile/main.cpp)
+target_link_libraries(graft-transpile PRIVATE graft_transpile_core)
+# In the wasm build the transpiler runs under node and must see real
+# host paths; NODERAWFS bypasses the emulated filesystem for direct
+# host file access.
+if(CMAKE_CROSSCOMPILING)
+  target_link_options(graft-transpile PRIVATE "SHELL:-sNODERAWFS=1")
+endif()
+
+# A wasm module that a browser page loads as an ES module and starts.
+function(graft_add_browser_module module_name)
+  add_executable(${module_name} ${ARGN})
+  target_link_libraries(${module_name} PRIVATE graft_embind_dom)
+  set_target_properties(${module_name} PROPERTIES
+    OUTPUT_NAME ${module_name}
+    SUFFIX ".js")
+  target_link_options(${module_name} PRIVATE
+    "SHELL:-sUSE_PTHREADS=0"
+    "SHELL:-sMODULARIZE=1"
+    "SHELL:-sEXPORT_ES6=1"
+    "SHELL:-sEXPORTED_RUNTIME_METHODS=callMain")
+endfunction()
+
+if(GRAFT_ENABLE_EMBIND)
+  if(NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
+    message(WARNING "GRAFT_ENABLE_EMBIND is set but the target is not Emscripten; "
+                    "the Embind Dom implementation is not built")
+  else()
+    add_library(graft_embind_dom src/embind_dom.cpp)
+    target_link_libraries(graft_embind_dom PUBLIC graft)
+    # Embind's val/emval runtime lives in this system library.
+    target_link_options(graft_embind_dom PUBLIC "SHELL:-lembind")
+
+    # The Embind Dom test is a wasm module loaded by a real browser
+    # (Playwright/Chromium); Emscripten's node shell has no DOM.
+    graft_add_browser_module(embind_dom_test tests/embind_dom_test.cpp)
+
+    # The failure example: failures from a handler and from a render,
+    # reported through a custom callback.
+    graft_add_browser_module(failure_example examples/failure/main.cpp)
+
+    # The Counter example: same browser-loaded wasm module shape as
+    # the test above. Its component source uses @markup{}, so the
+    # transpiler rewrites a copy into the build directory before
+    # compilation. The transpiler runs as a host binary when one is
+    # available (native builds); in the wasm-only configuration it
+    # runs through node against the wasm module built alongside.
+    set(counter_generated_source "${CMAKE_CURRENT_BINARY_DIR}/counter_gen.cpp")
+    if(CMAKE_CROSSCOMPILING)
+      set(counter_transpile_command
+        node "${CMAKE_CURRENT_BINARY_DIR}/graft-transpile.js"
+        "${CMAKE_CURRENT_SOURCE_DIR}/examples/counter/counter.cpp"
+        "${counter_generated_source}")
+    else()
+      set(counter_transpile_command
+        graft-transpile
+        "${CMAKE_CURRENT_SOURCE_DIR}/examples/counter/counter.cpp"
+        "${counter_generated_source}")
+    endif()
+    add_custom_command(
+      OUTPUT "${counter_generated_source}"
+      COMMAND ${counter_transpile_command}
+      DEPENDS graft-transpile "${CMAKE_CURRENT_SOURCE_DIR}/examples/counter/counter.cpp"
+      COMMENT "Transpiling examples/counter/counter.cpp")
+    graft_add_browser_module(counter_example "${counter_generated_source}" examples/counter/main.cpp)
+
+    # The hydration example: server-renders in wasm, lets the browser
+    # parse the markup, then hydrates it.
+    graft_add_browser_module(hydration_example examples/hydration/main.cpp)
+
+    # The suspense example: a boundary that shows its fallback until a
+    # button finishes the pending work, mounted and hydrated.
+    graft_add_browser_module(suspense_example examples/suspense/main.cpp)
+  endif()
+endif()
+
+if(GRAFT_BUILD_TESTS)
+  find_package(GTest REQUIRED)
+  enable_testing()
+  add_executable(graft_tests
+    tests/worker_service_test.cpp
+    tests/mounted_app_test.cpp
+    tests/builder_test.cpp
+    tests/dom_test.cpp
+    tests/event_dispatch_test.cpp
+    tests/event_test.cpp
+    tests/fetch_test.cpp
+    tests/hooks_test.cpp
+    tests/hydration_test.cpp
+    tests/node_test.cpp
+    tests/failure_reporter_test.cpp
+    tests/reconciler_test.cpp
+    tests/router_test.cpp
+    tests/runtime_test.cpp
+    tests/server_renderer_test.cpp
+    tests/suspense_test.cpp
+    tests/transpiler_test.cpp)
+  target_link_libraries(graft_tests PRIVATE graft_transpile_core GTest::gtest_main)
+  add_test(NAME graft_tests COMMAND graft_tests)
+  add_test(NAME graft_transpile_cli
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_test.sh $<TARGET_FILE:graft-transpile>)
+endif()

@@ -1,0 +1,355 @@
+// Embind Dom test: a wasm module loaded by a real browser through
+// Playwright. Exercises the browser-API-backed Dom against the live
+// document and history. Built only when GRAFT_ENABLE_EMBIND=ON.
+// Results are published on window._result for the Playwright
+// spec to read.
+#include <emscripten/bind.h>
+#include <iostream>
+#include <string>
+#include <vector>
+
+#include "graft/dom.hpp"
+#include "graft/embind_dom.hpp"
+
+using namespace graft;
+using emscripten::val;
+
+// Wraps a listener body that asks nothing of the event.
+template <typename Body>
+static DomEventListener listening(Body body) {
+  return [body](const std::vector<DomNodeId>& lineage,
+                std::optional<std::string> value) mutable {
+    body(lineage, std::move(value));
+    return EventOutcome{};
+  };
+}
+
+static std::string failure_;
+
+
+static void publish(const std::string& text) {
+  val::global().set("_result", val(text));
+}
+
+#define CHECK(cond)                                                   \
+  do {                                                                \
+    if (!(cond)) {                                                    \
+      failure_ = std::string("FAIL line ") + std::to_string(__LINE__) + \
+                 ": " #cond;                                          \
+      publish(failure_);                                              \
+      return 1;                                                       \
+    }                                                                 \
+  } while (0)
+
+int main() {
+  BrowserDom dom;
+
+  // Element creation with and without namespace.
+  auto div = dom.create_element("div", std::nullopt);
+  CHECK(div.has_value());
+  auto svg_root = dom.create_element("svg", "http://www.w3.org/2000/svg");
+  CHECK(svg_root.has_value());
+
+  // Text node.
+  auto text = dom.create_text("hello");
+  CHECK(text.has_value());
+
+  // Attributes: string and boolean presence semantics.
+  CHECK(dom.set_attribute(*div, "class", "card").has_value());
+  auto class_value = dom.get_attribute(*div, "class");
+  CHECK(class_value.has_value() && class_value->has_value() && class_value->value() == "card");
+  CHECK(dom.set_boolean_attribute(*div, "disabled", true).has_value());
+  CHECK(dom.get_attribute(*div, "disabled").value().has_value());
+  CHECK(dom.set_boolean_attribute(*div, "disabled", false).has_value());
+  CHECK(!dom.get_attribute(*div, "disabled").value().has_value());
+
+  // Tree manipulation: append, insert before, remove.
+  auto child_a = dom.create_text("a");
+  auto child_b = dom.create_text("b");
+  CHECK(dom.append_child(*div, *child_a).has_value());
+  CHECK(dom.insert_child(*div, *child_b, std::nullopt).has_value());
+  CHECK(dom.remove_child(*div, *child_a).has_value());
+
+  // History.
+  CHECK(dom.push_history("/counter?x=1").has_value());
+  auto url = dom.current_url();
+  CHECK(url.has_value() && url->find("/counter") != std::string::npos);
+  CHECK(dom.replace_history("/other").has_value());
+  dom.go_history(-1);
+
+  // Capture-phase listener: a click on a descendant fires with the
+  // event target's node id and value; the listener is attached once
+  // per (node, event type).
+  int fired = 0;
+  DomNodeId seen_target{};
+  std::optional<std::string> seen_value;
+  auto button = dom.create_element("button", std::nullopt);
+  CHECK(button.has_value());
+  auto label = dom.create_text("go");
+  CHECK(dom.append_child(*button, *label).has_value());
+  CHECK(dom.append_child(*div, *button).has_value());
+  // Attach the subtree to the live document so querySelector finds
+  // it; the registry's val is the same object the document holds.
+  val page_body = val::global()["document"]["body"];
+  page_body.call<void>("appendChild", dom.node_val(*div));
+  CHECK(dom.set_event_listener(*div, "click",
+                               listening([&](const std::vector<DomNodeId>& lineage, std::optional<std::string> value) {
+                                 ++fired;
+                                 seen_target = lineage.empty() ? DomNodeId{} : lineage.front();
+                                 seen_value = std::move(value);
+                               }))
+            .has_value());
+  // The identity token the dom hands out names the listener root;
+  // resolving it must land on the div itself.
+  auto div_identity = dom.node_identity(*div);
+  CHECK(div_identity.has_value() && div_identity->has_value());
+  CHECK(div_identity->value().value == div->value);
+
+  // Dispatch a real click through the live document.
+  val owner_document = val::global()["document"];
+  val button_val = owner_document.call<val>("querySelector", std::string("button"));
+  CHECK(!button_val.isUndefined());
+  button_val.call<void>("click");
+  CHECK(fired == 1);
+  CHECK(seen_target == *div);
+  CHECK(seen_value.has_value());
+
+  // Replacing the listener on the same (node, event type) must
+  // detach the previous JS handler: one fire per click, from the
+  // replacement only.
+  int replace_fired = 0;
+  CHECK(dom.set_event_listener(*div, "click",
+                               listening([&](const std::vector<DomNodeId>&, std::optional<std::string>) { ++replace_fired; }))
+            .has_value());
+  button_val.call<void>("click");
+  CHECK(fired == 1);
+  CHECK(replace_fired == 1);
+
+  // Detaching by setting an empty listener removes the handler:
+  // further clicks fire nothing.
+  CHECK(dom.set_event_listener(*div, "click",
+                               listening([](const std::vector<DomNodeId>&, std::optional<std::string>) {}))
+            .has_value());
+  button_val.call<void>("click");
+  CHECK(replace_fired == 1);
+
+  // Several listeners at once: a second event type on the same node
+  // and a listener on another node each keep their own handler, so
+  // an event runs only the listener it belongs to.
+  int div_clicks = 0;
+  int div_inputs = 0;
+  int second_clicks = 0;
+  CHECK(dom.set_event_listener(*div, "click",
+                               listening([&](const std::vector<DomNodeId>&, std::optional<std::string>) { ++div_clicks; }))
+            .has_value());
+  CHECK(dom.set_event_listener(*div, "input",
+                               listening([&](const std::vector<DomNodeId>&, std::optional<std::string>) { ++div_inputs; }))
+            .has_value());
+  auto second_root = dom.create_element("section", std::nullopt);
+  auto second_button = dom.create_element("button", std::nullopt);
+  CHECK(second_root.has_value() && second_button.has_value());
+  CHECK(dom.append_child(*second_root, *second_button).has_value());
+  page_body.call<void>("appendChild", dom.node_val(*second_root));
+  CHECK(dom.set_event_listener(*second_root, "click",
+                               listening([&](const std::vector<DomNodeId>&, std::optional<std::string>) { ++second_clicks; }))
+            .has_value());
+  button_val.call<void>("click");
+  CHECK(div_clicks == 1 && div_inputs == 0 && second_clicks == 0);
+  button_val.call<void>("dispatchEvent",
+                        val::global("Event").new_(std::string{"input"}));
+  CHECK(div_clicks == 1 && div_inputs == 1 && second_clicks == 0);
+  dom.node_val(*second_button).call<void>("click");
+  CHECK(div_clicks == 1 && div_inputs == 1 && second_clicks == 1);
+
+  // Placement: insert_child puts a node before its sibling, and
+  // placing a node that already has a parent moves it. The native
+  // fake dom behaves the same way.
+  auto order_host = dom.create_element("section", std::nullopt);
+  auto order_a = dom.create_text("a");
+  auto order_b = dom.create_text("b");
+  auto order_c = dom.create_text("c");
+  CHECK(order_host.has_value() && order_a.has_value() && order_b.has_value() && order_c.has_value());
+  CHECK(dom.append_child(*order_host, *order_a).has_value());
+  CHECK(dom.append_child(*order_host, *order_b).has_value());
+  CHECK(dom.insert_child(*order_host, *order_c, *order_a).has_value());
+  CHECK(dom.node_val(*order_host)["textContent"].as<std::string>() == "cab");
+  CHECK(dom.append_child(*order_host, *order_c).has_value());
+  CHECK(dom.node_val(*order_host)["textContent"].as<std::string>() == "abc");
+  CHECK(dom.insert_child(*order_host, *order_c, *order_a).has_value());
+  CHECK(dom.node_val(*order_host)["textContent"].as<std::string>() == "cab");
+
+  // Existing markup: child_nodes reports elements, text and comments
+  // in order and registers them so the ids work like any other.
+  auto markup_host = dom.create_element("div", std::nullopt);
+  CHECK(markup_host.has_value());
+  dom.node_val(*markup_host).set("innerHTML", std::string{"<p>x</p>y<!--m--><b></b>"});
+  auto markup_children = dom.child_nodes(*markup_host);
+  CHECK(markup_children.has_value() && markup_children->size() == 4);
+  CHECK((*markup_children)[0].kind == DomChildKind::Element && (*markup_children)[0].tag_name == "p");
+  CHECK((*markup_children)[1].kind == DomChildKind::Text && (*markup_children)[1].text_content == "y");
+  CHECK((*markup_children)[2].kind == DomChildKind::Comment && (*markup_children)[2].text_content == "m");
+  CHECK((*markup_children)[3].kind == DomChildKind::Element && (*markup_children)[3].tag_name == "b");
+  CHECK(dom.set_attribute((*markup_children)[0].id, "class", "k").has_value());
+  CHECK(dom.node_val(*markup_host)["firstElementChild"]
+            .call<val>("getAttribute", std::string{"class"})
+            .as<std::string>() == "k");
+
+  // Foreign-namespace elements keep their case in the local name.
+  dom.node_val(*markup_host).set("innerHTML", std::string{"<svg><linearGradient></linearGradient></svg>"});
+  auto svg_children = dom.child_nodes(*markup_host);
+  CHECK(svg_children.has_value() && svg_children->size() == 1);
+  auto gradient_children = dom.child_nodes((*svg_children)[0].id);
+  CHECK(gradient_children.has_value() && gradient_children->size() == 1);
+  CHECK((*gradient_children)[0].tag_name == "linearGradient");
+
+  // An element already in the page can serve as a host.
+  CHECK(dom.set_attribute(*markup_host, "id", "known-host").has_value());
+  page_body.call<void>("appendChild", dom.node_val(*markup_host));
+  auto found_host = dom.find_element_by_id("known-host");
+  CHECK(found_host.has_value());
+  CHECK(dom.node_val(*found_host).strictlyEquals(dom.node_val(*markup_host)));
+  CHECK(!dom.find_element_by_id("no-such-element").has_value());
+
+  // A list item's `value` is a number: the listener still runs, and
+  // reports no text value.
+  auto list_item = dom.create_element("li", std::nullopt);
+  CHECK(list_item.has_value());
+  page_body.call<void>("appendChild", dom.node_val(*list_item));
+  int item_clicks = 0;
+  bool item_had_value = true;
+  CHECK(dom.set_event_listener(*list_item, "click",
+                               listening([&](const std::vector<DomNodeId>&, std::optional<std::string> value) {
+                                 ++item_clicks;
+                                 item_had_value = value.has_value();
+                               }))
+            .has_value());
+  dom.node_val(*list_item).call<void>("click");
+  CHECK(item_clicks == 1 && !item_had_value);
+
+  // Two doms on one page each run their own handlers.
+  BrowserDom other_dom;
+  auto own_root = dom.create_element("article", std::nullopt);
+  auto other_root = other_dom.create_element("article", std::nullopt);
+  CHECK(own_root.has_value() && other_root.has_value());
+  page_body.call<void>("appendChild", dom.node_val(*own_root));
+  page_body.call<void>("appendChild", other_dom.node_val(*other_root));
+  int own_clicks = 0;
+  int other_clicks = 0;
+  CHECK(dom.set_event_listener(*own_root, "click",
+                               listening([&](const std::vector<DomNodeId>&, std::optional<std::string>) {
+                                 ++own_clicks;
+                               }))
+            .has_value());
+  CHECK(other_dom
+            .set_event_listener(*other_root, "click",
+                               listening([&](const std::vector<DomNodeId>&, std::optional<std::string>) {
+                                  ++other_clicks;
+                                }))
+            .has_value());
+  other_dom.node_val(*other_root).call<void>("click");
+  CHECK(own_clicks == 0 && other_clicks == 1);
+  dom.node_val(*own_root).call<void>("click");
+  CHECK(own_clicks == 1 && other_clicks == 1);
+
+  // Nested apps from different doms: each reads only its own stamps.
+  auto outer_box = dom.create_element("aside", std::nullopt);
+  auto inner_button = other_dom.create_element("button", std::nullopt);
+  CHECK(outer_box.has_value() && inner_button.has_value());
+  page_body.call<void>("appendChild", dom.node_val(*outer_box));
+  dom.node_val(*outer_box).call<void>("appendChild", other_dom.node_val(*inner_button));
+  CHECK(dom.node_identity(*outer_box).has_value());
+  CHECK(other_dom.node_identity(*inner_button).has_value());
+  std::vector<DomNodeId> outer_saw;
+  std::vector<DomNodeId> inner_saw;
+  CHECK(dom.set_event_listener(*outer_box, "click",
+                               listening([&](const std::vector<DomNodeId>& lineage, std::optional<std::string>) {
+                                 outer_saw = lineage;
+                               }))
+            .has_value());
+  CHECK(other_dom
+            .set_event_listener(*inner_button, "click",
+                               listening([&](const std::vector<DomNodeId>& lineage, std::optional<std::string>) {
+                                  inner_saw = lineage;
+                                }))
+            .has_value());
+  other_dom.node_val(*inner_button).call<void>("click");
+  CHECK(outer_saw.size() == 1 && outer_saw.front() == *outer_box);
+  CHECK(inner_saw.size() == 1 && inner_saw.front() == *inner_button);
+
+  // The listener is told every stamped node above the target, and a
+  // stamp it did not write is passed over.
+  auto outer = dom.create_element("nav", std::nullopt);
+  auto inner = dom.create_element("em", std::nullopt);
+  CHECK(outer.has_value() && inner.has_value());
+  CHECK(dom.append_child(*outer, *inner).has_value());
+  page_body.call<void>("appendChild", dom.node_val(*outer));
+  CHECK(dom.node_identity(*outer).has_value());
+  CHECK(dom.set_attribute(*inner, "data-graft-id", "not-a-number").has_value());
+  std::vector<DomNodeId> reported;
+  CHECK(dom.set_event_listener(*outer, "click",
+                               listening([&](const std::vector<DomNodeId>& lineage, std::optional<std::string>) {
+                                 reported = lineage;
+                               }))
+            .has_value());
+  dom.node_val(*inner).call<void>("click");
+  CHECK(reported.size() == 1 && reported.front() == *outer);
+
+  // An event that does not bubble belongs to its target alone: an
+  // ancestor's identity is not reported for it.
+  auto menu = dom.create_element("menu", std::nullopt);
+  auto entry = dom.create_element("a", std::nullopt);
+  CHECK(menu.has_value() && entry.has_value());
+  CHECK(dom.append_child(*menu, *entry).has_value());
+  page_body.call<void>("appendChild", dom.node_val(*menu));
+  CHECK(dom.node_identity(*menu).has_value());
+  std::vector<DomNodeId> told{*menu};
+  CHECK(dom.set_event_listener(*menu, "mouseleave",
+                               listening([&](const std::vector<DomNodeId>& lineage,
+                                             std::optional<std::string>) { told = lineage; }))
+            .has_value());
+  dom.node_val(*entry).call<bool>("dispatchEvent",
+                                  val::global("Event").new_(std::string{"mouseleave"}));
+  CHECK(told.empty());
+
+  // An event a handler raises does not take over the outer event.
+  auto raiser = dom.create_element("button", std::nullopt);
+  auto raised = dom.create_element("output", std::nullopt);
+  CHECK(raiser.has_value() && raised.has_value());
+  page_body.call<void>("appendChild", dom.node_val(*raiser));
+  page_body.call<void>("appendChild", dom.node_val(*raised));
+  CHECK(dom.set_event_listener(*raised, "ping",
+                               listening([](const std::vector<DomNodeId>&, std::optional<std::string>) {}))
+            .has_value());
+  CHECK(dom.set_event_listener(*raiser, "click",
+                               [&](const std::vector<DomNodeId>&, std::optional<std::string>) {
+                                 dom.node_val(*raised).call<bool>(
+                                     "dispatchEvent",
+                                     val::global("Event").new_(std::string{"ping"}));
+                                 return EventOutcome{.prevents_default = true};
+                               })
+            .has_value());
+  val cancelable = val::object();
+  cancelable.set("cancelable", true);
+  val click = val::global("Event").new_(std::string{"click"}, cancelable);
+  CHECK(!dom.node_val(*raiser).call<bool>("dispatchEvent", click));
+
+  // value and checked reach the live control, not only its markup.
+  auto field = dom.create_element("input", std::nullopt);
+  CHECK(field.has_value());
+  CHECK(dom.set_attribute(*field, "value", "abc").has_value());
+  dom.node_val(*field).set("value", std::string{"typed"});
+  CHECK(dom.set_attribute(*field, "value", "").has_value());
+  CHECK(dom.node_val(*field)["value"].as<std::string>().empty());
+  CHECK(dom.set_boolean_attribute(*field, "checked", true).has_value());
+  dom.node_val(*field).set("checked", false);
+  CHECK(dom.set_boolean_attribute(*field, "checked", true).has_value());
+  CHECK(dom.node_val(*field)["checked"].as<bool>());
+  CHECK(dom.set_boolean_attribute(*field, "checked", false).has_value());
+  CHECK(!dom.node_val(*field)["checked"].as<bool>());
+
+  // Removing a node that is not there is an error, not a JS throw.
+  CHECK(!dom.remove_child(*outer, *field).has_value());
+
+  publish(failure_.empty() ? "embind_dom_test: PASS" : failure_);
+  return failure_.empty() ? 0 : 1;
+}

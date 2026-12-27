@@ -1,0 +1,7 @@
+build/
+*.o
+*.a
+node_modules/
+test-results/
+playwright-report/
+.DS_Store

@@ -1,0 +1,77 @@
+#pragma once
+
+#include <cstddef>
+#include <expected>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "graft/error.hpp"
+
+namespace graft::transpile {
+
+// Parses the inner text of one @markup{...} block and emits one
+// builder chain. source_offset is the 0-based byte offset of
+// markup.front() in the original source, used in error messages.
+class MarkupParser {
+ public:
+  MarkupParser(std::string_view markup, std::size_t source_offset);
+
+  std::expected<std::string, TranspileError> parse() const;
+
+ private:
+  struct AttributeValue {
+    bool is_expression{false};
+    std::string string_value;
+    std::string expression;
+  };
+
+  struct ParsedAttribute {
+    std::string_view name;
+    std::size_t attribute_start{0};
+    bool has_value{false};
+    AttributeValue value;
+  };
+
+  struct AttributeList {
+    std::vector<ParsedAttribute> attributes;
+    bool self_closing{false};
+  };
+
+  [[nodiscard]] std::expected<std::string, TranspileError> parse_node(std::string_view foreign_namespace,
+                                                                        std::size_t depth) const;
+  [[nodiscard]] std::expected<std::string, TranspileError> parse_element(std::string_view foreign_namespace,
+                                                                          std::size_t depth) const;
+  [[nodiscard]] std::expected<std::string, TranspileError> parse_dom_element(
+      std::string_view tag_name, std::string_view foreign_namespace, std::size_t depth,
+      std::size_t element_start) const;
+  [[nodiscard]] std::expected<std::string, TranspileError> parse_component(
+      std::string_view tag_name, std::string_view foreign_namespace, std::size_t depth,
+      std::size_t element_start) const;
+  [[nodiscard]] std::expected<std::string, TranspileError> parse_provide(
+      std::string_view foreign_namespace, std::size_t depth, std::size_t element_start) const;
+  [[nodiscard]] std::expected<AttributeList, TranspileError> parse_attribute_list(
+      std::size_t element_start) const;
+  [[nodiscard]] std::expected<std::string, TranspileError> emit_dom_attribute(
+      const ParsedAttribute& parsed) const;
+  [[nodiscard]] std::expected<std::vector<std::string>, TranspileError> parse_children_if_open(
+      std::string_view tag_name, std::string_view foreign_namespace, std::size_t depth, std::size_t element_start,
+      bool self_closing) const;
+  std::string_view scan_name() const;
+  [[nodiscard]] std::expected<std::string_view, TranspileError> parse_attribute_name() const;
+  [[nodiscard]] std::expected<AttributeValue, TranspileError> parse_attribute_value(
+      std::size_t element_start) const;
+  [[nodiscard]] std::expected<std::string, TranspileError> parse_expression() const;
+  [[nodiscard]] std::string escape_text(std::string_view text) const;
+  [[nodiscard]] std::size_t absolute_offset(std::size_t position) const;
+  [[nodiscard]] std::unexpected<TranspileError> make_error(TranspileErrorKind kind,
+                                                            std::size_t position,
+                                                            std::string message) const;
+  void skip_whitespace() const;
+
+  std::string_view markup_;
+  std::size_t source_offset_;
+  mutable std::size_t cursor_{0};
+};
+
+}  // namespace graft::transpile

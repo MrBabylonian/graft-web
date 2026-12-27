@@ -1,0 +1,139 @@
+#pragma once
+
+#include <cstdint>
+#include <expected>
+#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "graft/error.hpp"
+#include "graft/event.hpp"
+
+namespace graft {
+
+// Opaque handle for a node created through a Dom implementation.
+// The numeric value is meaningful only to the Dom that issued it.
+struct DomNodeId {
+  std::uint64_t value{0};
+
+  bool operator==(const DomNodeId&) const = default;
+  auto operator<=>(const DomNodeId&) const = default;
+};
+
+// An implementation-defined token naming one host node, stable for
+// the node's lifetime and comparable across calls. The browser
+// implementation hands out a JS-side identity (a data-graft-id
+// attribute on the element) so a DOM event can be mapped back to its
+// node without a linear scan of the registry.
+struct NodeIdentity {
+  std::uint64_t value{0};
+  bool operator==(const NodeIdentity&) const = default;
+  auto operator<=>(const NodeIdentity&) const = default;
+};
+
+enum class DomChildKind { Element, Text, Comment };
+
+// One child of a host node as hydration and host clearing see it:
+// an element carries its lowercase local name, a text node its
+// content, a comment its data.
+struct DomChild {
+  DomNodeId id;
+  DomChildKind kind{DomChildKind::Element};
+  std::string tag_name;
+  std::string text_content;
+};
+
+// Called for an event that reached a listener, with the nodes that
+// carry an identity from the event's target upwards, innermost first
+// (for an event that does not bubble, the target only),
+// and the target's value when it has a text one.
+// What it returns is applied to the dom event.
+using DomEventListener = std::function<EventOutcome(
+    const std::vector<DomNodeId>& stamped_lineage, std::optional<std::string> target_value)>;
+
+// Abstraction over the host document. High-level runtime code
+// depends only on this interface; the browser implementation is
+// Embind-based and compiled only in the wasm preset. Native
+// tests use a fake implementation.
+class Dom {
+ public:
+  virtual ~Dom() = default;
+
+  virtual std::expected<DomNodeId, DomError> create_element(
+      std::string_view tag_name, std::optional<std::string_view> namespace_uri) = 0;
+
+  virtual std::expected<DomNodeId, DomError> create_text(std::string_view text_content) = 0;
+
+  virtual std::expected<void, DomError> set_attribute(DomNodeId node_id,
+                                                        std::string_view attribute_name,
+                                                        std::string_view attribute_value) = 0;
+
+  // Boolean attributes are presence-based: present == true sets
+  // the attribute, present == false removes it.
+  virtual std::expected<void, DomError> set_boolean_attribute(
+      DomNodeId node_id, std::string_view attribute_name, bool present) = 0;
+
+  virtual std::expected<void, DomError> append_child(DomNodeId parent_id,
+                                                      DomNodeId child_id) = 0;
+
+  // Inserts child into parent immediately before sibling. When
+  // sibling is null the child goes at the end, like append.
+  virtual std::expected<void, DomError> insert_child(DomNodeId parent_id, DomNodeId child_id,
+                                                      std::optional<DomNodeId> sibling) = 0;
+
+  virtual std::expected<void, DomError> remove_child(DomNodeId parent_id,
+                                                      DomNodeId child_id) = 0;
+
+  virtual std::expected<std::optional<std::string>, DomError> get_attribute(
+      DomNodeId node_id, std::string_view attribute_name) const = 0;
+
+  // Marks the node so that listeners report it among an event's
+  // stamped nodes, and returns the identity it is marked with.
+  virtual std::expected<std::optional<NodeIdentity>, DomError> node_identity(
+      DomNodeId node_id) const = 0;
+
+  // The element, text and comment children of parent_id in document
+  // order. Other node kinds are not reported. Comments are how the
+  // server renderer marks boundaries in its markup.
+  virtual std::expected<std::vector<DomChild>, DomError> child_nodes(
+      DomNodeId parent_id) const = 0;
+
+  // History access for the router. The browser implementation
+  // delegates to the browser History API; push/replace take the
+  // full URL (path + query) and replace the current entry with
+  // the given path.
+  virtual std::expected<void, DomError> push_history(std::string_view url) = 0;
+
+  virtual std::expected<void, DomError> replace_history(std::string_view url) = 0;
+
+  // Steps into the session history; negative goes back.
+  virtual void go_history(int steps) = 0;
+
+  // The current location as "path?query".
+  virtual std::expected<std::string, DomError> current_url() const = 0;
+
+  // Attaches a capture-phase listener for event_name on node_id.
+  // One listener per (node, event type); repeated calls for the
+  // same pair replace the listener.
+  virtual std::expected<void, DomError> set_event_listener(DomNodeId node_id,
+                                                           std::string_view event_name,
+                                                           DomEventListener listener) = 0;
+};
+
+// Removes every child of host_id, whatever its kind.
+inline std::expected<void, DomError> remove_all_children(Dom& dom, DomNodeId host_id) {
+  auto children_result = dom.child_nodes(host_id);
+  if (!children_result.has_value()) {
+    return std::unexpected{children_result.error()};
+  }
+  for (const DomChild& child : *children_result) {
+    if (auto remove_result = dom.remove_child(host_id, child.id); !remove_result.has_value()) {
+      return remove_result;
+    }
+  }
+  return {};
+}
+
+}  // namespace graft
