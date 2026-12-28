@@ -1,8 +1,10 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -53,6 +55,50 @@ struct DomChild {
 using DomEventListener = std::function<EventOutcome(
     const std::vector<DomNodeId>& stamped_lineage, EventData event_data)>;
 
+// Called when the page location may have changed. Subscriptions are
+// taken through Dom::add_location_listener and released with
+// remove_location_listener.
+using LocationListener = std::function<void()>;
+using LocationListenerId = std::uint64_t;
+
+// Keeps location-change subscribers; shared by Dom implementations so
+// the snapshot and removal rules stay identical.
+class LocationListenerRegistry {
+ public:
+  [[nodiscard]] LocationListenerId add(LocationListener listener) {
+    const LocationListenerId listener_id = next_listener_id_++;
+    listeners_.emplace(listener_id, std::move(listener));
+    return listener_id;
+  }
+
+  void remove(LocationListenerId listener_id) { listeners_.erase(listener_id); }
+
+  void notify() {
+    std::vector<LocationListenerId> listener_ids;
+    listener_ids.reserve(listeners_.size());
+    for (const auto& [listener_id, listener] : listeners_) {
+      listener_ids.push_back(listener_id);
+    }
+    for (const LocationListenerId listener_id : listener_ids) {
+      const auto iterator = listeners_.find(listener_id);
+      if (iterator == listeners_.end()) {
+        continue;
+      }
+      // A copy: the listener may remove itself or others while running.
+      const LocationListener listener = iterator->second;
+      listener();
+    }
+  }
+
+  [[nodiscard]] std::size_t size() const noexcept { return listeners_.size(); }
+
+  [[nodiscard]] bool empty() const noexcept { return listeners_.empty(); }
+
+ private:
+  std::map<LocationListenerId, LocationListener> listeners_;
+  LocationListenerId next_listener_id_{1};
+};
+
 // Abstraction over the host document. High-level runtime code
 // depends only on this interface; the browser implementation is
 // Embind-based and compiled only in the wasm preset. Native
@@ -99,6 +145,17 @@ class Dom {
   // server renderer marks boundaries in its markup.
   virtual std::expected<std::vector<DomChild>, DomError> child_nodes(
       DomNodeId parent_id) const = 0;
+
+  // Registers a callback for location changes; returns its subscription id.
+  virtual LocationListenerId add_location_listener(LocationListener listener) = 0;
+
+  // Removes a subscription; unknown ids are ignored.
+  virtual void remove_location_listener(LocationListenerId listener_id) = 0;
+
+  // Notifies every currently registered listener. Implementations snapshot
+  // the ids so a listener may remove itself or another listener while running;
+  // a listener removed before its turn is skipped.
+  virtual void notify_location_changed() = 0;
 
   // History access for the router. The browser implementation
   // delegates to the browser History API; push/replace take the

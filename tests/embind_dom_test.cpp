@@ -6,6 +6,7 @@
 #include <emscripten/bind.h>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -654,6 +655,44 @@ int main() {
   CHECK(guard_target_node.call<bool>("dispatchEvent", negative_index_event));
   CHECK(guard_data.selected_index == std::optional<int>{-1});
   CHECK(guard_data.files.empty());
+
+  // Location changes: a popstate reaches every live BrowserDom, skips
+  // a listener removed during notification and a dom destroyed mid-notify.
+  std::int32_t location_changes = 0;
+  const LocationListenerId location_listener =
+      dom.add_location_listener([&] { ++location_changes; });
+  std::int32_t second_dom_changes = 0;
+  auto companion_dom = std::make_unique<BrowserDom>();
+  companion_dom->add_location_listener([&] { ++second_dom_changes; });
+  std::int32_t doomed_changes = 0;
+  auto doomed_dom = std::make_unique<BrowserDom>();
+  doomed_dom->add_location_listener([&] { ++doomed_changes; });
+  const LocationListenerId destroyer_id =
+      dom.add_location_listener([&] { doomed_dom.reset(); });
+  val popstate_event = val::global("Event").new_(std::string{"popstate"});
+  val::global("window").call<bool>("dispatchEvent", popstate_event);
+  CHECK(location_changes == 1);
+  CHECK(second_dom_changes == 1);
+  CHECK(doomed_changes == 0);
+  dom.remove_location_listener(destroyer_id);
+
+  std::int32_t removed_changes = 0;
+  LocationListenerId removed_id{0};
+  const LocationListenerId remover_id = dom.add_location_listener([&] {
+    if (removed_id != 0) {
+      dom.remove_location_listener(removed_id);
+      removed_id = 0;
+    }
+  });
+  removed_id = dom.add_location_listener([&] { ++removed_changes; });
+  val second_popstate_event = val::global("Event").new_(std::string{"popstate"});
+  val::global("window").call<bool>("dispatchEvent", second_popstate_event);
+  CHECK(location_changes == 2);
+  CHECK(second_dom_changes == 2);
+  CHECK(removed_changes == 0);
+  dom.remove_location_listener(remover_id);
+  dom.remove_location_listener(location_listener);
+  companion_dom.reset();
 
   // value and checked reach the live control, not only its markup.
   auto field = dom.create_element("input", std::nullopt);

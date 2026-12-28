@@ -3,6 +3,7 @@
 #include <emscripten/html5.h>
 #include <emscripten/bind.h>
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <cstdint>
@@ -27,6 +28,19 @@ val document() {
 }
 val window() {
   return global()["window"];
+}
+
+// Installs the page's single popstate listener. The global guard
+// keeps a second BrowserDom from adding another window listener.
+void install_popstate_listener() {
+  EM_ASM({
+    if (!globalThis["__graft_popstate_listener_installed"]) {
+      globalThis["__graft_popstate_listener_installed"] = true;
+      window.addEventListener("popstate", function() {
+        Module._graft_notify_location_changed();
+      });
+    }
+  });
 }
 
 // Inputs, text areas and selects keep what the user sees in a
@@ -189,6 +203,13 @@ std::vector<ListenerEntry>& listener_table() {
   return table;
 }
 
+// Every BrowserDom currently alive on the page, so one popstate
+// handler can notify all of them.
+std::vector<BrowserDom*>& live_browser_doms() {
+  static std::vector<BrowserDom*> live_doms;
+  return live_doms;
+}
+
 // Called from the EM_ASM-built JS function with the listener id and
 // the event's embind handle. Rebuilds the event val and dispatches.
 extern "C" {
@@ -206,7 +227,48 @@ void graft_fire_listener(std::int32_t listener_id, std::int32_t event_handle) {
 }
 }
 
-BrowserDom::BrowserDom() = default;
+// Called from the page's popstate listener. Snapshots the live doms
+// first, then notifies each one still alive.
+extern "C" {
+EMSCRIPTEN_KEEPALIVE
+void graft_notify_location_changed() {
+  const std::vector<graft::BrowserDom*> snapshot_doms = graft::live_browser_doms();
+  graft::run_or_abort([&snapshot_doms] {
+    for (graft::BrowserDom* dom : snapshot_doms) {
+      const auto& live_doms = graft::live_browser_doms();
+      if (std::ranges::find(live_doms, dom) == live_doms.end()) {
+        continue;
+      }
+      dom->notify_location_changed();
+    }
+  });
+}
+}
+
+BrowserDom::BrowserDom() {
+  live_browser_doms().push_back(this);
+}
+
+BrowserDom::~BrowserDom() {
+  std::erase(live_browser_doms(), this);
+}
+
+LocationListenerId BrowserDom::add_location_listener(LocationListener listener) {
+  const bool had_no_listeners = location_listeners_.empty();
+  const LocationListenerId listener_id = location_listeners_.add(std::move(listener));
+  if (had_no_listeners) {
+    install_popstate_listener();
+  }
+  return listener_id;
+}
+
+void BrowserDom::remove_location_listener(LocationListenerId listener_id) {
+  location_listeners_.remove(listener_id);
+}
+
+void BrowserDom::notify_location_changed() {
+  location_listeners_.notify();
+}
 
 std::string BrowserDom::next_identity_attribute() {
   static std::uint32_t dom_count{0};

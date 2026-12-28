@@ -552,6 +552,7 @@ std::expected<void, DomError> Reconciler::realize_node(Node node, RealizedNode& 
         });
     realized.component_scope->set_realized(&realized);
     realized.component_scope->set_parent(enclosing_scope(realized));
+    realized.component_scope->set_dom(&dom_);
     auto render_result = rerender_component(*realized.component_scope);
     if (!render_result.has_value()) {
       return std::unexpected{render_result.error()};
