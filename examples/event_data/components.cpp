@@ -2,6 +2,7 @@
 // form fields the browser dom delivers through Event. The @markup{}
 // block below is rewritten into graft builder calls by graft-transpile
 // before this file is compiled.
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
