@@ -102,7 +102,10 @@ class ServerWriter {
     } else if (const auto* fragment_node = std::get_if<FragmentNode>(&node)) {
       write_children(fragment_node->children, enclosing_scope);
     } else if (const auto* context_node = std::get_if<ContextNode>(&node)) {
+      context_stack_.push_back(
+          ContextEntry{context_node->value_type, context_node->value_storage});
       write_children(context_node->children, enclosing_scope);
+      context_stack_.pop_back();
     } else if (const auto* component_node = std::get_if<ComponentNode>(&node)) {
       write_component(*component_node, enclosing_scope);
     } else if (const auto* suspense_node = std::get_if<SuspenseNode>(&node)) {
@@ -121,6 +124,8 @@ class ServerWriter {
   void write_component(const ComponentNode& component_node, ComponentScope* enclosing_scope) {
     ComponentScope scope{component_node.construct_component(), {}};
     scope.set_parent(enclosing_scope);
+    scope.set_inherited_context(
+        std::vector<ContextEntry>(context_stack_.rbegin(), context_stack_.rend()));
     const Node rendered = scope.render_without_effects();
     if (scope.pending_work().has_value() && !scope.pending_work()->is_complete()) {
       if (!pending_work_flags_.empty() && pending_work_flags_.back() != nullptr) {
@@ -131,7 +136,13 @@ class ServerWriter {
             "fallback, and was left empty");
       }
     }
+    // Context entries enclosing this component stay on its scope; its
+    // rendered children inherit only context nodes inside its own output
+    // and reach the outer entries through the scope chain.
+    std::vector<ContextEntry> outer_context =
+        std::exchange(context_stack_, std::vector<ContextEntry>{});
     write_node(rendered, &scope);
+    context_stack_ = std::move(outer_context);
   }
 
   // The children are rendered first; when any component below is
@@ -308,6 +319,9 @@ class ServerWriter {
   // that ends its render suspended sets the innermost. Null marks a
   // fallback, where suspend() is not allowed.
   std::vector<bool*> pending_work_flags_;
+  // Enclosing context node entries, outermost first; pushed on enter
+  // and popped on leave so sibling subtrees do not see each other.
+  std::vector<ContextEntry> context_stack_;
   bool previous_was_text_{false};
   bool newline_guard_pending_{false};
   // What the enclosing element hands down, and how its text is written.

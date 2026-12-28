@@ -338,3 +338,52 @@ TEST(ServerRenderer, EscapesStyleTextWhereverTheParserSeesForeignContent) {
                 element("svg", "http://www.w3.org/1999/xhtml").child(style).build()),
             "<svg><style>&lt;img&gt;</style></svg>");
 }
+
+TEST(ServerRenderer, ProvideValueReachesDescendantComponent) {
+  const Node tree = element("div")
+                        .child(provide_value<std::string>(
+                            "themed", {component_of([] {
+                              const auto theme = use_context<std::string>();
+                              return text_node(theme.value_or("none"));
+                            })}))
+                        .build();
+  EXPECT_EQ(render_to_string(tree), "<div>themed</div>");
+}
+
+TEST(ServerRenderer, NearestProvideValueWins) {
+  const Node tree = provide_value<std::string>(
+      "outer", {provide_value<std::string>("inner", {component_of([] {
+        return text_node(use_context<std::string>().value_or("none"));
+      })})});
+  EXPECT_EQ(render_to_string(tree), "inner");
+}
+
+TEST(ServerRenderer, ComponentProviderNearerThanEnclosingProvideValue) {
+  const Node tree = provide_value<std::string>(
+      "markup", {component_of([] {
+        provide_context<std::string>(ComponentScope::current(), std::string{"component"});
+        return component_of([] {
+          return text_node(use_context<std::string>().value_or("none"));
+        });
+      })});
+  EXPECT_EQ(render_to_string(tree), "component");
+}
+
+TEST(ServerRenderer, ProvideValueDoesNotLeakToSibling) {
+  const Node tree = element("div")
+                        .child(element("p")
+                                   .child(provide_value<std::string>(
+                                       "dark", {component_of([] {
+                                         return text_node(
+                                             use_context<std::string>().value_or("none"));
+                                       })}))
+                                   .build())
+                        .child(element("p")
+                                   .child(component_of([] {
+                                     return text_node(
+                                         use_context<std::string>().value_or("none"));
+                                   }))
+                                   .build())
+                        .build();
+  EXPECT_EQ(render_to_string(tree), "<div><p>dark</p><p>none</p></div>");
+}

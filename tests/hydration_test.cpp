@@ -299,3 +299,21 @@ TEST(Hydration, MountedAppHydratesAndDestroysCleanly) {
   ASSERT_TRUE(app->unmount().has_value());
   EXPECT_EQ(dom.describe(host), "<main></main>");
 }
+
+TEST(Hydration, ProvideValueReachesHydratedDescendants) {
+  std::optional<std::string> seen;
+  auto tree = [&seen] {
+    return provide_value<std::string>(
+        "outer", {provide_value<std::string>(
+                      "inner", {component_of([&seen] {
+                        seen = use_context<std::string>();
+                        return text_node(seen.value_or("none"));
+                      })})});
+  };
+  ServerPage page{tree()};
+  seen.reset();
+  ASSERT_TRUE(page.reconciler.hydrate(tree(), page.host).has_value());
+  EXPECT_EQ(seen.value_or("none"), "inner");
+  EXPECT_EQ(page.dom.node_count(), page.nodes_before);
+  EXPECT_EQ(page.dom.describe(page.host), page.html_before);
+}
