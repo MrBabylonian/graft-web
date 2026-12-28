@@ -147,6 +147,10 @@ void collect_dom_nodes(const RealizedNode& realized, std::vector<DomNodeId>& nod
 // The scope of the component the position is mounted inside, or null.
 [[nodiscard]] ComponentScope* enclosing_scope(const RealizedNode& realized);
 
+// Context entries from the context node ancestors between this
+// position and its enclosing component scope, nearest first.
+[[nodiscard]] std::vector<ContextEntry> enclosing_context(const RealizedNode& realized);
+
 // The namespace the nearest element above hands down. A portal's
 // content sits in another host, so the walk stops there.
 [[nodiscard]] std::optional<std::string> inherited_namespace(const RealizedNode& realized);

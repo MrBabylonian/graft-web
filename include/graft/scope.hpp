@@ -26,6 +26,14 @@ class Dom;
 class EffectEntry;
 struct RealizedNode;
 
+// One type-erased context value from an enclosing context node,
+// carried by a component scope so lookup can reach it without
+// copying the value.
+struct ContextEntry {
+  std::type_index value_type;
+  std::shared_ptr<const void> value_storage;
+};
+
 // A component instance's runtime context: one per mounted
 // component position. Owns the hook storage for the component's
 // lifetime, its place in the mount tree, and the re-render
@@ -153,6 +161,16 @@ class ComponentScope {
     return nullptr;
   }
 
+  // Context entries from the enclosing context nodes between this
+  // component and its parent scope, nearest first.
+  [[nodiscard]] const std::vector<ContextEntry>& inherited_context() const noexcept {
+    return inherited_context_;
+  }
+
+  void set_inherited_context(std::vector<ContextEntry> context_entries) {
+    inherited_context_ = std::move(context_entries);
+  }
+
   // Schedules a re-render. Called by use_state's set; the queue
   // holds at most one pending re-render per component, no matter
   // how many set calls happen in between.
@@ -215,6 +233,7 @@ class ComponentScope {
   graft::RealizedNode* realized_{nullptr};
   std::vector<std::shared_ptr<EffectEntry>> effect_entries_;
   std::vector<std::pair<std::type_index, std::shared_ptr<const void>>> provided_;
+  std::vector<ContextEntry> inherited_context_;
 
   static inline std::atomic<std::size_t> next_scope_id_{1};
 };

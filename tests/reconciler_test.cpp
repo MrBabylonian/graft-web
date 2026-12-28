@@ -304,6 +304,88 @@ TEST(Reconciler, ConsumerReadsProviderAcrossMountedComponents) {
   EXPECT_EQ(*seen, 7);
 }
 
+// ---- Context in markup -------------------------------------------------
+
+TEST(Reconciler, ProvideValueReachesMountedDescendant) {
+  std::optional<std::string> seen;
+  Mounted mounted{element("div")
+                      .child(provide_value<std::string>(
+                          "dark", {component_of([&seen] {
+                            seen = use_context<std::string>();
+                            return text_node("themed");
+                          })}))
+                      .build()};
+  ASSERT_TRUE(mounted.mount_result.has_value());
+  ASSERT_TRUE(seen.has_value());
+  EXPECT_EQ(*seen, "dark");
+  EXPECT_EQ(mounted.html(), "<main><div>'themed'</div></main>");
+}
+
+TEST(Reconciler, NearestProvideValueWins) {
+  std::optional<std::string> seen;
+  Mounted mounted{provide_value<std::string>(
+      "outer", {provide_value<std::string>(
+                    "inner", {component_of([&seen] {
+                      seen = use_context<std::string>();
+                      return text_node("seen");
+                    })})})};
+  ASSERT_TRUE(mounted.mount_result.has_value());
+  ASSERT_TRUE(seen.has_value());
+  EXPECT_EQ(*seen, "inner");
+  EXPECT_EQ(mounted.html(), "<main>'seen'</main>");
+}
+
+TEST(Reconciler, ComponentProviderNearerThanEnclosingProvideValue) {
+  std::optional<std::string> seen;
+  Mounted mounted{provide_value<std::string>(
+      "markup", {component_of([&seen] {
+        provide_context<std::string>(ComponentScope::current(), std::string{"component"});
+        return component_of([&seen] {
+          seen = use_context<std::string>();
+          return text_node("seen");
+        });
+      })})};
+  ASSERT_TRUE(mounted.mount_result.has_value());
+  ASSERT_TRUE(seen.has_value());
+  EXPECT_EQ(*seen, "component");
+  EXPECT_EQ(mounted.html(), "<main>'seen'</main>");
+}
+
+TEST(Reconciler, EnclosingProvideValueNearerThanParentComponentProvider) {
+  std::optional<std::string> seen;
+  Mounted mounted{component_of([&seen] {
+    provide_context<std::string>(ComponentScope::current(), std::string{"component"});
+    return provide_value<std::string>("markup", {component_of([&seen] {
+      seen = use_context<std::string>();
+      return text_node("seen");
+    })});
+  })};
+  ASSERT_TRUE(mounted.mount_result.has_value());
+  ASSERT_TRUE(seen.has_value());
+  EXPECT_EQ(*seen, "markup");
+  EXPECT_EQ(mounted.html(), "<main>'seen'</main>");
+}
+
+TEST(Reconciler, ProvideValueChangeReachesMountedConsumer) {
+  std::optional<int> seen;
+  auto tree = [&seen](int value) {
+    return provide_value<int>(value, {component_of([&seen] {
+      seen = use_context<int>();
+      return text_node(std::to_string(seen.value_or(-1)));
+    })});
+  };
+  Mounted mounted{tree(1)};
+  ASSERT_TRUE(mounted.mount_result.has_value());
+  ASSERT_TRUE(seen.has_value());
+  EXPECT_EQ(*seen, 1);
+  EXPECT_EQ(mounted.html(), "<main>'1'</main>");
+  seen.reset();
+  ASSERT_TRUE(mounted.reconciler.update(tree(2)).has_value());
+  ASSERT_TRUE(seen.has_value());
+  EXPECT_EQ(*seen, 2);
+  EXPECT_EQ(mounted.html(), "<main>'2'</main>");
+}
+
 TEST(Reconciler, RemovingTreeRunsNestedEffectCleanups) {
   int cleanups{0};
   Mounted mounted{element("div")

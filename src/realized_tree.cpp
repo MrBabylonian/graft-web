@@ -140,6 +140,23 @@ ComponentScope* enclosing_scope(const RealizedNode& realized) {
   return nullptr;
 }
 
+std::vector<ContextEntry> enclosing_context(const RealizedNode& realized) {
+  std::vector<ContextEntry> entries;
+  for (const RealizedNode* ancestor = realized.parent; ancestor != nullptr;
+       ancestor = ancestor->parent) {
+    if (ancestor->component_scope != nullptr) {
+      break;
+    }
+    if (ancestor->kind != RealizedKind::Context) {
+      continue;
+    }
+    if (const auto* context_node = std::get_if<ContextNode>(&ancestor->node_copy)) {
+      entries.push_back(ContextEntry{context_node->value_type, context_node->value_storage});
+    }
+  }
+  return entries;
+}
+
 std::optional<std::string> inherited_namespace(const RealizedNode& realized) {
   for (const RealizedNode* ancestor = realized.parent;
        ancestor != nullptr && ancestor->kind != RealizedKind::Portal; ancestor = ancestor->parent) {
