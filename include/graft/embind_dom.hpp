@@ -19,6 +19,8 @@ class BrowserDom final : public Dom {
  public:
   BrowserDom();
   ~BrowserDom() override;
+  // The live-dom registry keys instances by address, so moving or
+  // copying one would leave stale entries.
   BrowserDom(const BrowserDom&) = delete;
   BrowserDom& operator=(const BrowserDom&) = delete;
   BrowserDom(BrowserDom&&) = delete;

@@ -262,6 +262,35 @@ TEST(DomLocation, GoHistoryNotifiesOnlyWhenPositionChanges) {
   EXPECT_EQ(location_changes, 2);
 }
 
+TEST(DomLocation, RemovingUnknownListenerIdIsIgnored) {
+  test::FakeDom dom;
+  int calls = 0;
+  const LocationListenerId listener_id =
+      dom.add_location_listener([&calls] { ++calls; });
+
+  dom.remove_location_listener(listener_id + 1);
+  dom.remove_location_listener(0);
+  EXPECT_EQ(dom.location_listener_count(), 1);
+  dom.notify_location_changed();
+  EXPECT_EQ(calls, 1);
+}
+
+TEST(DomLocation, ListenerCanRemoveItselfDuringNotification) {
+  test::FakeDom dom;
+  int calls = 0;
+  LocationListenerId listener_id{0};
+  listener_id = dom.add_location_listener([&] {
+    ++calls;
+    dom.remove_location_listener(listener_id);
+  });
+
+  dom.notify_location_changed();
+  EXPECT_EQ(calls, 1);
+  EXPECT_EQ(dom.location_listener_count(), 0);
+  dom.notify_location_changed();
+  EXPECT_EQ(calls, 1);
+}
+
 TEST(RouterHooks, UseRouteReadsCurrentRoute) {
   test::FakeDom dom;
   ASSERT_TRUE(dom.push_history("/user/42").has_value());
@@ -294,6 +323,57 @@ TEST(RouterHooks, UseRouteFallsBackForUnknownPath) {
   ASSERT_TRUE(root.has_value());
   ASSERT_TRUE(seen.has_value());
   EXPECT_EQ(*seen, Routes{NotFound{}});
+}
+
+TEST(RouterHooks, UseRouteFallsBackWhenCurrentUrlFails) {
+  test::FakeDom dom;
+  const DomNodeId host = *dom.create_element("main", std::nullopt);
+  std::optional<Routes> seen;
+  auto root = RenderRoot::create(
+      dom,
+      component_of([&seen] {
+        seen = use_route<Routes>();
+        return text_node("view");
+      }),
+      host);
+  ASSERT_TRUE(root.has_value());
+  ASSERT_TRUE(seen.has_value());
+  EXPECT_EQ(*seen, Routes{NotFound{}});
+}
+
+TEST(RouterHooks, LocationSubscriptionMoveAndReset) {
+  test::FakeDom dom;
+  int first_calls = 0;
+  int second_calls = 0;
+  int third_calls = 0;
+  const LocationListenerId first_id =
+      dom.add_location_listener([&first_calls] { ++first_calls; });
+  const LocationListenerId second_id =
+      dom.add_location_listener([&second_calls] { ++second_calls; });
+  const LocationListenerId third_id =
+      dom.add_location_listener([&third_calls] { ++third_calls; });
+
+  LocationSubscription first{dom, first_id};
+  LocationSubscription second{dom, second_id};
+  LocationSubscription third{dom, third_id};
+  LocationSubscription moved{std::move(second)};
+  EXPECT_EQ(dom.location_listener_count(), 3);
+  dom.notify_location_changed();
+  EXPECT_EQ(first_calls, 1);
+  EXPECT_EQ(second_calls, 1);
+  EXPECT_EQ(third_calls, 1);
+
+  first = std::move(third);
+  EXPECT_EQ(dom.location_listener_count(), 2);
+  dom.notify_location_changed();
+  EXPECT_EQ(first_calls, 1);
+  EXPECT_EQ(second_calls, 2);
+  EXPECT_EQ(third_calls, 2);
+
+  first.reset();
+  EXPECT_EQ(dom.location_listener_count(), 1);
+  moved.reset();
+  EXPECT_EQ(dom.location_listener_count(), 0);
 }
 
 TEST(RouterHooks, LocationChangeRerendersAndKeepsState) {

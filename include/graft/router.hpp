@@ -492,11 +492,7 @@ Routes use_route() {
   if (!current_url.has_value()) {
     return Routes::fallback();
   }
-  std::expected<Routes, RouteError> route = match_route<Routes>(*current_url);
-  if (!route.has_value()) {
-    return Routes::fallback();
-  }
-  return *route;
+  return match_route<Routes>(*current_url).value_or(Routes::fallback());
 }
 
 // Returns a navigator bound to the scope's Dom. With no Dom (server
