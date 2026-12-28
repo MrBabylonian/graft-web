@@ -112,6 +112,12 @@ if(GRAFT_ENABLE_EMBIND)
       "${CMAKE_CURRENT_SOURCE_DIR}/examples/component_tags/components.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/examples/component_tags/main.cpp")
 
+    # The event data example: handlers report keyboard, mouse and form
+    # event fields through component state.
+    graft_add_transpiled_browser_module(event_data_example
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/event_data/components.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/event_data/main.cpp")
+
     # The hydration example: server-renders in wasm, lets the browser
     # parse the markup, then hydrates it.
     graft_add_browser_module(hydration_example examples/hydration/main.cpp)
