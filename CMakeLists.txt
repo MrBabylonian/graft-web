@@ -125,6 +125,11 @@ if(GRAFT_ENABLE_EMBIND)
     # The suspense example: a boundary that shows its fallback until a
     # button finishes the pending work, mounted and hydrated.
     graft_add_browser_module(suspense_example examples/suspense/main.cpp)
+
+    # The router example: links and the current route drive the view.
+    graft_add_browser_module(router_example
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/router/components.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/router/main.cpp")
   endif()
 endif()
 
