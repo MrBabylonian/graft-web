@@ -404,19 +404,11 @@ class UrlHistory {
   [[nodiscard]] Dom& dom() const noexcept { return *dom_; }
 
   std::expected<void, DomError> push(std::string_view path_and_query) const {
-    if (auto result = dom_->push_history(path_and_query); !result.has_value()) {
-      return result;
-    }
-    dom_->notify_location_changed();
-    return {};
+    return notify_on_success(dom_->push_history(path_and_query));
   }
 
   std::expected<void, DomError> replace(std::string_view path_and_query) const {
-    if (auto result = dom_->replace_history(path_and_query); !result.has_value()) {
-      return result;
-    }
-    dom_->notify_location_changed();
-    return {};
+    return notify_on_success(dom_->replace_history(path_and_query));
   }
 
   void back() const { dom_->go_history(-1); }
@@ -441,6 +433,15 @@ class UrlHistory {
   }
 
  private:
+  std::expected<void, DomError> notify_on_success(
+      std::expected<void, DomError> result) const {
+    if (!result.has_value()) {
+      return result;
+    }
+    dom_->notify_location_changed();
+    return {};
+  }
+
   Dom* dom_;
 };
 
@@ -545,9 +546,7 @@ Node link(const UrlHistory& history, const Routes& route, std::vector<Node> chil
 
 template <RouteContract Routes>
 Node link(const RouteHistory<Routes>& navigate, const Routes& route, std::vector<Node> children) {
-  return detail::make_link(
-      [navigate](const Routes& destination) { return navigate(destination); }, route,
-      std::move(children));
+  return detail::make_link(navigate, route, std::move(children));
 }
 
 }  // namespace graft

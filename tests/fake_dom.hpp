@@ -274,31 +274,14 @@ class FakeDom final : public Dom {
   }
 
   LocationListenerId add_location_listener(LocationListener listener) override {
-    const LocationListenerId listener_id = next_location_listener_id_++;
-    location_listeners_.emplace(listener_id, std::move(listener));
-    return listener_id;
+    return location_listeners_.add(std::move(listener));
   }
 
   void remove_location_listener(LocationListenerId listener_id) override {
-    location_listeners_.erase(listener_id);
+    location_listeners_.remove(listener_id);
   }
 
-  void notify_location_changed() override {
-    std::vector<LocationListenerId> listener_ids;
-    listener_ids.reserve(location_listeners_.size());
-    for (const auto& [listener_id, listener] : location_listeners_) {
-      listener_ids.push_back(listener_id);
-    }
-    for (const LocationListenerId listener_id : listener_ids) {
-      const auto iterator = location_listeners_.find(listener_id);
-      if (iterator == location_listeners_.end()) {
-        continue;
-      }
-      // A copy: the listener may remove itself or others while running.
-      const LocationListener listener = iterator->second;
-      listener();
-    }
-  }
+  void notify_location_changed() override { location_listeners_.notify(); }
 
   [[nodiscard]] std::size_t location_listener_count() const {
     return location_listeners_.size();
@@ -311,10 +294,8 @@ class FakeDom final : public Dom {
   }
 
   std::expected<void, DomError> push_history(std::string_view url) override {
-    if (next_history_error_.has_value()) {
-      std::unexpected<DomError> error{std::move(*next_history_error_)};
-      next_history_error_.reset();
-      return error;
+    if (std::optional<DomError> error = take_history_error(); error.has_value()) {
+      return std::unexpected{std::move(*error)};
     }
     if (!history_stack_.empty()) {
       history_stack_.erase(history_stack_.begin() + static_cast<std::ptrdiff_t>(current_index_) + 1,
@@ -326,10 +307,8 @@ class FakeDom final : public Dom {
   }
 
   std::expected<void, DomError> replace_history(std::string_view url) override {
-    if (next_history_error_.has_value()) {
-      std::unexpected<DomError> error{std::move(*next_history_error_)};
-      next_history_error_.reset();
-      return error;
+    if (std::optional<DomError> error = take_history_error(); error.has_value()) {
+      return std::unexpected{std::move(*error)};
     }
     if (current_index_ < history_stack_.size()) {
       history_stack_[current_index_] = std::string{url};
@@ -363,6 +342,15 @@ class FakeDom final : public Dom {
   }
 
  private:
+  std::optional<DomError> take_history_error() {
+    if (!next_history_error_.has_value()) {
+      return std::nullopt;
+    }
+    std::optional<DomError> error = std::move(next_history_error_);
+    next_history_error_.reset();
+    return error;
+  }
+
   void deliver(DomNodeId root_id, const std::vector<DomNodeId>& stamped_lineage,
                const std::string& event_name, const EventData& event_data) {
     const auto root_iterator = nodes_.find(root_id);
@@ -396,8 +384,7 @@ class FakeDom final : public Dom {
   }
 
   std::map<DomNodeId, FakeNode> nodes_;
-  std::map<LocationListenerId, LocationListener> location_listeners_;
-  LocationListenerId next_location_listener_id_{1};
+  LocationListenerRegistry location_listeners_;
   std::optional<DomError> next_history_error_;
   mutable std::set<DomNodeId> stamped_nodes_;
   mutable std::vector<std::string> rejected_calls_;

@@ -254,9 +254,8 @@ BrowserDom::~BrowserDom() {
 }
 
 LocationListenerId BrowserDom::add_location_listener(LocationListener listener) {
-  const LocationListenerId listener_id = next_location_listener_id_++;
   const bool had_no_listeners = location_listeners_.empty();
-  location_listeners_.emplace(listener_id, std::move(listener));
+  const LocationListenerId listener_id = location_listeners_.add(std::move(listener));
   if (had_no_listeners) {
     install_popstate_listener();
   }
@@ -264,24 +263,11 @@ LocationListenerId BrowserDom::add_location_listener(LocationListener listener) 
 }
 
 void BrowserDom::remove_location_listener(LocationListenerId listener_id) {
-  location_listeners_.erase(listener_id);
+  location_listeners_.remove(listener_id);
 }
 
 void BrowserDom::notify_location_changed() {
-  std::vector<LocationListenerId> listener_ids;
-  listener_ids.reserve(location_listeners_.size());
-  for (const auto& [listener_id, listener] : location_listeners_) {
-    listener_ids.push_back(listener_id);
-  }
-  for (const LocationListenerId listener_id : listener_ids) {
-    const auto iterator = location_listeners_.find(listener_id);
-    if (iterator == location_listeners_.end()) {
-      continue;
-    }
-    // A copy: the listener may remove itself or others while running.
-    const LocationListener listener = iterator->second;
-    listener();
-  }
+  location_listeners_.notify();
 }
 
 std::string BrowserDom::next_identity_attribute() {

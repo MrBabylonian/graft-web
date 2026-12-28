@@ -113,9 +113,8 @@ class BrowserDom final : public Dom {
   };
   std::map<DomNodeId, std::map<std::string, AttachedListener>> attached_listeners_;
 
-  // Location subscriptions, keyed by id.
-  std::map<LocationListenerId, LocationListener> location_listeners_;
-  LocationListenerId next_location_listener_id_{1};
+  // Location subscriptions.
+  LocationListenerRegistry location_listeners_;
 };
 
 }  // namespace graft
