@@ -5,6 +5,7 @@
 // spec to read.
 #include <emscripten/bind.h>
 #include <iostream>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -331,6 +332,341 @@ int main() {
   cancelable.set("cancelable", true);
   val click = val::global("Event").new_(std::string{"click"}, cancelable);
   CHECK(!dom.node_val(*raiser).call<bool>("dispatchEvent", click));
+
+  // Event data: keyboard fields and modifiers.
+  auto key_input = dom.create_element("input", std::nullopt);
+  CHECK(key_input.has_value());
+  page_body.call<void>("appendChild", dom.node_val(*key_input));
+  CHECK(dom.node_identity(*key_input).has_value());
+  EventData key_data;
+  CHECK(dom.set_event_listener(
+                *key_input, "keydown",
+                listening([&](const std::vector<DomNodeId>&, EventData event_data) {
+                  key_data = std::move(event_data);
+                }))
+            .has_value());
+  val key_init = val::object();
+  key_init.set("key", std::string{"A"});
+  key_init.set("code", std::string{"KeyA"});
+  key_init.set("repeat", true);
+  key_init.set("ctrlKey", true);
+  key_init.set("shiftKey", true);
+  key_init.set("altKey", true);
+  key_init.set("metaKey", true);
+  val keyboard_event = val::global("KeyboardEvent").new_(std::string{"keydown"}, key_init);
+  CHECK(dom.node_val(*key_input).call<bool>("dispatchEvent", keyboard_event));
+  CHECK(key_data.key == std::optional<std::string>{"A"});
+  CHECK(key_data.code == std::optional<std::string>{"KeyA"});
+  CHECK(key_data.repeat && key_data.ctrl_pressed && key_data.shift_pressed &&
+        key_data.alt_pressed && key_data.meta_pressed);
+  val plain_key_init = val::object();
+  plain_key_init.set("key", std::string{"B"});
+  plain_key_init.set("code", std::string{"KeyB"});
+  plain_key_init.set("repeat", false);
+  plain_key_init.set("ctrlKey", false);
+  plain_key_init.set("shiftKey", false);
+  plain_key_init.set("altKey", false);
+  plain_key_init.set("metaKey", false);
+  CHECK(dom.node_val(*key_input).call<bool>(
+      "dispatchEvent",
+      val::global("KeyboardEvent").new_(std::string{"keydown"}, plain_key_init)));
+  CHECK(key_data.key == std::optional<std::string>{"B"});
+  CHECK(key_data.code == std::optional<std::string>{"KeyB"});
+  CHECK(!key_data.repeat && !key_data.ctrl_pressed && !key_data.shift_pressed &&
+        !key_data.alt_pressed && !key_data.meta_pressed);
+
+  // Event data: mouse and pointer fields.
+  auto click_target = dom.create_element("button", std::nullopt);
+  CHECK(click_target.has_value());
+  page_body.call<void>("appendChild", dom.node_val(*click_target));
+  CHECK(dom.node_identity(*click_target).has_value());
+  EventData mouse_data;
+  CHECK(dom.set_event_listener(
+                *click_target, "click",
+                listening([&](const std::vector<DomNodeId>&, EventData event_data) {
+                  mouse_data = std::move(event_data);
+                }))
+            .has_value());
+  val mouse_init = val::object();
+  mouse_init.set("bubbles", true);
+  mouse_init.set("clientX", 12);
+  mouse_init.set("clientY", 34);
+  mouse_init.set("button", 2);
+  mouse_init.set("buttons", 6);
+  CHECK(dom.node_val(*click_target).call<bool>(
+      "dispatchEvent",
+      val::global("MouseEvent").new_(std::string{"click"}, mouse_init)));
+  CHECK(mouse_data.client_x == std::optional<double>{12.0});
+  CHECK(mouse_data.client_y == std::optional<double>{34.0});
+  CHECK(mouse_data.page_x.has_value());
+  CHECK(mouse_data.page_y.has_value());
+  CHECK(mouse_data.button == std::optional<int>{2});
+  CHECK(mouse_data.buttons == std::optional<std::uint32_t>{6u});
+  CHECK(!mouse_data.key.has_value() && !mouse_data.code.has_value());
+  CHECK(!mouse_data.repeat && !mouse_data.ctrl_pressed && !mouse_data.shift_pressed &&
+        !mouse_data.alt_pressed && !mouse_data.meta_pressed);
+  CHECK(!mouse_data.checked.has_value() && !mouse_data.selected.has_value() &&
+        !mouse_data.selected_index.has_value() && mouse_data.files.empty());
+  val fractional_mouse_event = val::global("Event").new_(std::string{"click"});
+  fractional_mouse_event.set("clientX", 12.5);
+  fractional_mouse_event.set("clientY", 34.5);
+  fractional_mouse_event.set("pageX", 112.5);
+  fractional_mouse_event.set("pageY", 134.5);
+  CHECK(dom.node_val(*click_target).call<bool>("dispatchEvent", fractional_mouse_event));
+  CHECK(mouse_data.client_x == std::optional<double>{12.5});
+  CHECK(mouse_data.client_y == std::optional<double>{34.5});
+  CHECK(mouse_data.page_x == std::optional<double>{112.5});
+  CHECK(mouse_data.page_y == std::optional<double>{134.5});
+  val guarded_mouse_event = val::global("Event").new_(std::string{"click"});
+  guarded_mouse_event.set("clientX", std::numeric_limits<double>::quiet_NaN());
+  guarded_mouse_event.set("clientY", std::numeric_limits<double>::infinity());
+  guarded_mouse_event.set("pageX", -std::numeric_limits<double>::infinity());
+  guarded_mouse_event.set("pageY", 2.5);
+  guarded_mouse_event.set("button", 1.5);
+  guarded_mouse_event.set("buttons", -1);
+  CHECK(dom.node_val(*click_target).call<bool>("dispatchEvent", guarded_mouse_event));
+  CHECK(!mouse_data.client_x.has_value());
+  CHECK(!mouse_data.client_y.has_value());
+  CHECK(!mouse_data.page_x.has_value());
+  CHECK(mouse_data.page_y == std::optional<double>{2.5});
+  CHECK(!mouse_data.button.has_value());
+  CHECK(!mouse_data.buttons.has_value());
+  val out_of_range_mouse_event = val::global("Event").new_(std::string{"click"});
+  out_of_range_mouse_event.set("button", 2147483648.0);
+  out_of_range_mouse_event.set("buttons", 4294967296.0);
+  CHECK(dom.node_val(*click_target).call<bool>("dispatchEvent", out_of_range_mouse_event));
+  CHECK(!mouse_data.button.has_value());
+  CHECK(!mouse_data.buttons.has_value());
+  val bound_mouse_event = val::global("Event").new_(std::string{"click"});
+  bound_mouse_event.set("button", std::numeric_limits<int>::min());
+  bound_mouse_event.set("buttons", std::numeric_limits<std::uint32_t>::max());
+  CHECK(dom.node_val(*click_target).call<bool>("dispatchEvent", bound_mouse_event));
+  CHECK(mouse_data.button == std::optional<int>{std::numeric_limits<int>::min()});
+  CHECK(mouse_data.buttons == std::optional<std::uint32_t>{
+                                   std::numeric_limits<std::uint32_t>::max()});
+
+  // Event data: form state for checkbox, select, option and files.
+  auto check_input = dom.create_element("input", std::nullopt);
+  CHECK(check_input.has_value());
+  CHECK(dom.set_attribute(*check_input, "type", "checkbox").has_value());
+  page_body.call<void>("appendChild", dom.node_val(*check_input));
+  EventData check_data;
+  CHECK(dom.set_event_listener(
+                *check_input, "change",
+                listening([&](const std::vector<DomNodeId>&, EventData event_data) {
+                  check_data = std::move(event_data);
+                }))
+            .has_value());
+  val change_init = val::object();
+  change_init.set("bubbles", true);
+  dom.node_val(*check_input).set("checked", true);
+  CHECK(dom.node_val(*check_input).call<bool>(
+      "dispatchEvent", val::global("Event").new_(std::string{"change"}, change_init)));
+  CHECK(check_data.checked == std::optional<bool>{true});
+  dom.node_val(*check_input).set("checked", false);
+  CHECK(dom.node_val(*check_input).call<bool>(
+      "dispatchEvent", val::global("Event").new_(std::string{"change"}, change_init)));
+  CHECK(check_data.checked == std::optional<bool>{false});
+
+  auto select_element = dom.create_element("select", std::nullopt);
+  CHECK(select_element.has_value());
+  page_body.call<void>("appendChild", dom.node_val(*select_element));
+  val select_val = dom.node_val(*select_element);
+  select_val.set("innerHTML", std::string{
+      "<option value=\"alpha\">alpha</option><option value=\"beta\">beta</option>"});
+  select_val.set("selectedIndex", 1);
+  EventData select_data;
+  CHECK(dom.set_event_listener(
+                *select_element, "change",
+                listening([&](const std::vector<DomNodeId>&, EventData event_data) {
+                  select_data = std::move(event_data);
+                }))
+            .has_value());
+  CHECK(select_val.call<bool>(
+      "dispatchEvent", val::global("Event").new_(std::string{"change"}, change_init)));
+  CHECK(select_data.target_value == std::optional<std::string>{"beta"});
+  CHECK(select_data.selected_index == std::optional<int>{1});
+
+  auto option_element = dom.create_element("option", std::nullopt);
+  CHECK(option_element.has_value());
+  page_body.call<void>("appendChild", dom.node_val(*option_element));
+  val option_val = dom.node_val(*option_element);
+  option_val.set("selected", true);
+  EventData option_data;
+  CHECK(dom.set_event_listener(
+                *option_element, "change",
+                listening([&](const std::vector<DomNodeId>&, EventData event_data) {
+                  option_data = std::move(event_data);
+                }))
+            .has_value());
+  CHECK(option_val.call<bool>(
+      "dispatchEvent", val::global("Event").new_(std::string{"change"}, change_init)));
+  CHECK(option_data.selected == std::optional<bool>{true});
+  option_val.set("selected", false);
+  CHECK(option_val.call<bool>(
+      "dispatchEvent", val::global("Event").new_(std::string{"change"}, change_init)));
+  CHECK(option_data.selected == std::optional<bool>{false});
+
+  auto upload_input = dom.create_element("input", std::nullopt);
+  CHECK(upload_input.has_value());
+  CHECK(dom.set_attribute(*upload_input, "type", "file").has_value());
+  CHECK(dom.set_boolean_attribute(*upload_input, "multiple", true).has_value());
+  page_body.call<void>("appendChild", dom.node_val(*upload_input));
+  EventData upload_data;
+  CHECK(dom.set_event_listener(
+                *upload_input, "change",
+                listening([&](const std::vector<DomNodeId>&, EventData event_data) {
+                  upload_data = std::move(event_data);
+                }))
+            .has_value());
+  val upload_val = dom.node_val(*upload_input);
+  CHECK(upload_val.call<bool>(
+      "dispatchEvent", val::global("Event").new_(std::string{"change"}, change_init)));
+  CHECK(upload_data.files.empty());
+  val transfer = val::global("DataTransfer").new_();
+  val transfer_items = transfer["items"];
+  val empty_file_parts = val::array();
+  transfer_items.call<void>("add",
+                            val::global("File").new_(empty_file_parts, std::string{"one.txt"}));
+  transfer_items.call<void>("add",
+                            val::global("File").new_(empty_file_parts, std::string{"two.txt"}));
+  upload_val.set("files", transfer["files"]);
+  CHECK(upload_val.call<bool>(
+      "dispatchEvent", val::global("Event").new_(std::string{"change"}, change_init)));
+  const std::vector<std::string> expected_upload_names{"one.txt", "two.txt"};
+  CHECK(upload_data.files == expected_upload_names);
+
+  // Event data: wrong JavaScript property types fall back to empty,
+  // false or an empty list; a plain event has none of the fields.
+  auto plain_target = dom.create_element("div", std::nullopt);
+  CHECK(plain_target.has_value());
+  page_body.call<void>("appendChild", dom.node_val(*plain_target));
+  EventData plain_data;
+  CHECK(dom.set_event_listener(
+                *plain_target, "ping",
+                listening([&](const std::vector<DomNodeId>&, EventData event_data) {
+                  plain_data = std::move(event_data);
+                }))
+            .has_value());
+  CHECK(dom.node_val(*plain_target).call<bool>(
+      "dispatchEvent", val::global("Event").new_(std::string{"ping"})));
+  CHECK(!plain_data.target_value.has_value());
+  CHECK(!plain_data.key.has_value());
+  CHECK(!plain_data.code.has_value());
+  CHECK(!plain_data.repeat && !plain_data.ctrl_pressed && !plain_data.shift_pressed &&
+        !plain_data.alt_pressed && !plain_data.meta_pressed);
+  CHECK(!plain_data.client_x.has_value() && !plain_data.client_y.has_value());
+  CHECK(!plain_data.page_x.has_value() && !plain_data.page_y.has_value());
+  CHECK(!plain_data.button.has_value() && !plain_data.buttons.has_value());
+  CHECK(!plain_data.checked.has_value() && !plain_data.selected.has_value());
+  CHECK(!plain_data.selected_index.has_value());
+  CHECK(plain_data.files.empty());
+
+  auto wrong_target = dom.create_element("div", std::nullopt);
+  CHECK(wrong_target.has_value());
+  page_body.call<void>("appendChild", dom.node_val(*wrong_target));
+  EventData wrong_data;
+  CHECK(dom.set_event_listener(
+                *wrong_target, "ping",
+                listening([&](const std::vector<DomNodeId>&, EventData event_data) {
+                  wrong_data = std::move(event_data);
+                }))
+            .has_value());
+  val wrong_target_val = dom.node_val(*wrong_target);
+  wrong_target_val.set("value", 7);
+  wrong_target_val.set("checked", std::string{"yes"});
+  wrong_target_val.set("selected", 1);
+  wrong_target_val.set("selectedIndex", std::string{"2"});
+  wrong_target_val.set("files", 7);
+  val wrong_event = val::global("Event").new_(std::string{"ping"});
+  wrong_event.set("key", 7);
+  wrong_event.set("code", true);
+  wrong_event.set("repeat", std::string{"true"});
+  wrong_event.set("ctrlKey", 1);
+  wrong_event.set("shiftKey", std::string{"yes"});
+  wrong_event.set("altKey", std::string{"no"});
+  wrong_event.set("metaKey", std::string{"yes"});
+  wrong_event.set("clientX", std::string{"12"});
+  wrong_event.set("clientY", std::string{"x"});
+  wrong_event.set("pageX", 4);
+  wrong_event.set("pageY", 5);
+  wrong_event.set("button", std::string{"0"});
+  wrong_event.set("buttons", true);
+  CHECK(wrong_target_val.call<bool>("dispatchEvent", wrong_event));
+  CHECK(!wrong_data.target_value.has_value());
+  CHECK(!wrong_data.key.has_value());
+  CHECK(!wrong_data.code.has_value());
+  CHECK(!wrong_data.repeat && !wrong_data.ctrl_pressed && !wrong_data.shift_pressed &&
+        !wrong_data.alt_pressed && !wrong_data.meta_pressed);
+  CHECK(!wrong_data.client_x.has_value() && !wrong_data.client_y.has_value());
+  CHECK(wrong_data.page_x == std::optional<double>{4.0});
+  CHECK(wrong_data.page_y == std::optional<double>{5.0});
+  CHECK(!wrong_data.button.has_value() && !wrong_data.buttons.has_value());
+  CHECK(!wrong_data.checked.has_value() && !wrong_data.selected.has_value());
+  CHECK(!wrong_data.selected_index.has_value());
+  CHECK(wrong_data.files.empty());
+
+  auto guard_target = dom.create_element("div", std::nullopt);
+  CHECK(guard_target.has_value());
+  page_body.call<void>("appendChild", dom.node_val(*guard_target));
+  EventData guard_data;
+  CHECK(dom.set_event_listener(
+                *guard_target, "ping",
+                listening([&](const std::vector<DomNodeId>&, EventData event_data) {
+                  guard_data = std::move(event_data);
+                }))
+            .has_value());
+  val guard_target_val = dom.node_val(*guard_target);
+  guard_target_val.set("selectedIndex", 1.5);
+  val mixed_files = val::object();
+  mixed_files.set("length", 4);
+  val kept_file = val::object();
+  kept_file.set("name", std::string{"kept.txt"});
+  val numeric_name_file = val::object();
+  numeric_name_file.set("name", 9);
+  val last_file = val::object();
+  last_file.set("name", std::string{"last.txt"});
+  mixed_files.set("0", kept_file);
+  mixed_files.set("1", numeric_name_file);
+  mixed_files.set("2", std::string{"not-an-object"});
+  mixed_files.set("3", last_file);
+  guard_target_val.set("files", mixed_files);
+  val guarded_event = val::global("Event").new_(std::string{"ping"});
+  guarded_event.set("clientX", std::numeric_limits<double>::quiet_NaN());
+  guarded_event.set("clientY", std::numeric_limits<double>::infinity());
+  guarded_event.set("pageX", -std::numeric_limits<double>::infinity());
+  guarded_event.set("pageY", 2.5);
+  guarded_event.set("button", 1.5);
+  guarded_event.set("buttons", -1);
+  CHECK(guard_target_val.call<bool>("dispatchEvent", guarded_event));
+  CHECK(!guard_data.client_x.has_value() && !guard_data.client_y.has_value());
+  CHECK(!guard_data.page_x.has_value());
+  CHECK(guard_data.page_y == std::optional<double>{2.5});
+  CHECK(!guard_data.button.has_value() && !guard_data.buttons.has_value());
+  CHECK(!guard_data.selected_index.has_value());
+  const std::vector<std::string> expected_guarded_names{"kept.txt", "last.txt"};
+  CHECK(guard_data.files == expected_guarded_names);
+
+  val out_of_range_event = val::global("Event").new_(std::string{"ping"});
+  out_of_range_event.set("button", 2147483648.0);
+  out_of_range_event.set("buttons", 4294967296.0);
+  guard_target_val.set("selectedIndex", 2147483648.0);
+  val invalid_length_files = val::object();
+  invalid_length_files.set("length", std::string{"2"});
+  guard_target_val.set("files", invalid_length_files);
+  CHECK(guard_target_val.call<bool>("dispatchEvent", out_of_range_event));
+  CHECK(!guard_data.button.has_value() && !guard_data.buttons.has_value());
+  CHECK(!guard_data.selected_index.has_value());
+  CHECK(guard_data.files.empty());
+
+  val negative_index_event = val::global("Event").new_(std::string{"ping"});
+  guard_target_val.set("selectedIndex", -1);
+  val empty_files = val::object();
+  empty_files.set("length", 0);
+  guard_target_val.set("files", empty_files);
+  CHECK(guard_target_val.call<bool>("dispatchEvent", negative_index_event));
+  CHECK(guard_data.selected_index == std::optional<int>{-1});
+  CHECK(guard_data.files.empty());
 
   // value and checked reach the live control, not only its markup.
   auto field = dom.create_element("input", std::nullopt);

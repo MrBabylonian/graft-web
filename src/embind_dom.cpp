@@ -4,7 +4,11 @@
 #include <emscripten/bind.h>
 
 #include <charconv>
+#include <cmath>
+#include <cstdint>
+#include <limits>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
@@ -41,6 +45,124 @@ void write_control_state(val& element, std::string_view property_name, const val
       (property_name == "checked" && tag_name == "input")) {
     element.set(std::string{property_name}, state);
   }
+}
+
+std::optional<std::string> read_string_property(const val& object,
+                                               std::string_view property_name) {
+  const val property = object[std::string{property_name}];
+  if (!property.isString()) {
+    return std::nullopt;
+  }
+  return property.as<std::string>();
+}
+
+std::optional<bool> read_optional_boolean_property(const val& object,
+                                                   std::string_view property_name) {
+  const val property = object[std::string{property_name}];
+  if (property.isTrue()) {
+    return true;
+  }
+  if (property.isFalse()) {
+    return false;
+  }
+  return std::nullopt;
+}
+
+bool read_boolean_property(const val& object, std::string_view property_name) {
+  const auto property = read_optional_boolean_property(object, property_name);
+  return property.value_or(false);
+}
+
+std::optional<double> read_finite_number_property(const val& object,
+                                                  std::string_view property_name) {
+  const val property = object[std::string{property_name}];
+  if (!property.isNumber()) {
+    return std::nullopt;
+  }
+  const double number = property.as<double>();
+  if (!std::isfinite(number)) {
+    return std::nullopt;
+  }
+  return number;
+}
+
+std::optional<int> read_integer_property(const val& object, std::string_view property_name) {
+  const auto number = read_finite_number_property(object, property_name);
+  if (!number) {
+    return std::nullopt;
+  }
+  const double minimum = static_cast<double>(std::numeric_limits<int>::min());
+  const double maximum = static_cast<double>(std::numeric_limits<int>::max());
+  if (std::trunc(*number) != *number || *number < minimum || *number > maximum) {
+    return std::nullopt;
+  }
+  return static_cast<int>(*number);
+}
+
+std::optional<std::uint32_t> read_unsigned_property(const val& object,
+                                                    std::string_view property_name) {
+  const auto number = read_finite_number_property(object, property_name);
+  if (!number) {
+    return std::nullopt;
+  }
+  const double maximum = static_cast<double>(std::numeric_limits<std::uint32_t>::max());
+  if (std::trunc(*number) != *number || *number < 0.0 || *number > maximum) {
+    return std::nullopt;
+  }
+  return static_cast<std::uint32_t>(*number);
+}
+
+bool is_javascript_object(const val& value) {
+  return !value.isNull() && value.typeOf().as<std::string>() == "object";
+}
+
+std::vector<std::string> read_file_names(const val& target) {
+  const val files = target["files"];
+  if (!is_javascript_object(files)) {
+    return {};
+  }
+  const auto length = read_integer_property(files, "length");
+  if (!length || *length < 0) {
+    return {};
+  }
+  std::vector<std::string> file_names;
+  for (int index = 0; index < *length; ++index) {
+    const val entry = files[index];
+    if (!is_javascript_object(entry)) {
+      continue;
+    }
+    const auto name = read_string_property(entry, "name");
+    if (!name) {
+      continue;
+    }
+    file_names.push_back(*name);
+  }
+  return file_names;
+}
+
+EventData read_event_data(const val& event, const val& target) {
+  EventData event_data;
+  // Only a text value counts: a list item's `value`, for one, is a
+  // number.
+  event_data.target_value = read_string_property(target, "value");
+  event_data.key = read_string_property(event, "key");
+  event_data.code = read_string_property(event, "code");
+  event_data.repeat = read_boolean_property(event, "repeat");
+  event_data.ctrl_pressed = read_boolean_property(event, "ctrlKey");
+  event_data.shift_pressed = read_boolean_property(event, "shiftKey");
+  event_data.alt_pressed = read_boolean_property(event, "altKey");
+  event_data.meta_pressed = read_boolean_property(event, "metaKey");
+  event_data.client_x = read_finite_number_property(event, "clientX");
+  event_data.client_y = read_finite_number_property(event, "clientY");
+  event_data.page_x = read_finite_number_property(event, "pageX");
+  event_data.page_y = read_finite_number_property(event, "pageY");
+  event_data.button = read_integer_property(event, "button");
+  event_data.buttons = read_unsigned_property(event, "buttons");
+  event_data.checked = read_optional_boolean_property(target, "checked");
+  event_data.selected = read_optional_boolean_property(target, "selected");
+  event_data.selected_index = read_integer_property(target, "selectedIndex");
+  event_data.files = read_file_names(target);
+  return event_data;
 }
 }  // namespace
 
@@ -310,7 +432,8 @@ std::expected<void, DomError> BrowserDom::set_event_listener(DomNodeId node_id,
     std::vector<DomNodeId> stamped_lineage;
     // An event that does not bubble belongs to its target alone.
     const bool bubbles = event["bubbles"].as<bool>();
-    val element = event["target"];
+    const val target = event["target"];
+    val element = target;
     while (!element.isUndefined() && !element.isNull()) {
       val identity_attribute =
           element.call<val>("getAttribute", attribute_name);
@@ -326,13 +449,7 @@ std::expected<void, DomError> BrowserDom::set_event_listener(DomNodeId node_id,
       }
       element = bubbles ? element["parentElement"] : val::null();
     }
-    // Only a text value counts: a list item's `value`, for one, is a
-    // number.
-    EventData event_data;
-    const val value_property = event["target"]["value"];
-    if (value_property.typeOf().as<std::string>() == "string") {
-      event_data.target_value = value_property.as<std::string>();
-    }
+    EventData event_data = read_event_data(event, target);
     const EventOutcome outcome = listener(stamped_lineage, std::move(event_data));
     if (outcome.prevents_default) {
       event.call<void>("preventDefault");
