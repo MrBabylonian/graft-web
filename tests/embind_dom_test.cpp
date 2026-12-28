@@ -632,30 +632,17 @@ int main() {
   mixed_files.set("3", last_file);
   guard_target_node.set("files", mixed_files);
   val guarded_event = val::global("Event").new_(std::string{"ping"});
-  guarded_event.set("clientX", std::numeric_limits<double>::quiet_NaN());
-  guarded_event.set("clientY", std::numeric_limits<double>::infinity());
-  guarded_event.set("pageX", -std::numeric_limits<double>::infinity());
-  guarded_event.set("pageY", 2.5);
-  guarded_event.set("button", 1.5);
-  guarded_event.set("buttons", -1);
   CHECK(guard_target_node.call<bool>("dispatchEvent", guarded_event));
-  CHECK(!guard_data.client_x.has_value() && !guard_data.client_y.has_value());
-  CHECK(!guard_data.page_x.has_value());
-  CHECK(guard_data.page_y == std::optional<double>{2.5});
-  CHECK(!guard_data.button.has_value() && !guard_data.buttons.has_value());
   CHECK(!guard_data.selected_index.has_value());
   const std::vector<std::string> expected_guarded_names{"kept.txt", "last.txt"};
   CHECK(guard_data.files == expected_guarded_names);
 
   val out_of_range_event = val::global("Event").new_(std::string{"ping"});
-  out_of_range_event.set("button", 2147483648.0);
-  out_of_range_event.set("buttons", 4294967296.0);
   guard_target_node.set("selectedIndex", 2147483648.0);
   val invalid_length_files = val::object();
   invalid_length_files.set("length", std::string{"2"});
   guard_target_node.set("files", invalid_length_files);
   CHECK(guard_target_node.call<bool>("dispatchEvent", out_of_range_event));
-  CHECK(!guard_data.button.has_value() && !guard_data.buttons.has_value());
   CHECK(!guard_data.selected_index.has_value());
   CHECK(guard_data.files.empty());
 

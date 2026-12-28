@@ -312,7 +312,7 @@ class FakeDom final : public Dom {
 
  private:
   void deliver(DomNodeId root_id, const std::vector<DomNodeId>& stamped_lineage,
-               const std::string& event_name, EventData event_data) {
+               const std::string& event_name, const EventData& event_data) {
     const auto root_iterator = nodes_.find(root_id);
     if (root_iterator == nodes_.end()) {
       return;
@@ -323,7 +323,7 @@ class FakeDom final : public Dom {
     }
     // A copy: the listener may replace itself while it runs.
     const DomEventListener listener = listener_iterator->second;
-    const EventOutcome outcome = listener(stamped_lineage, std::move(event_data));
+    const EventOutcome outcome = listener(stamped_lineage, event_data);
     prevented_defaults_ += outcome.prevents_default ? 1 : 0;
     stopped_propagations_ += outcome.stops_propagation ? 1 : 0;
   }

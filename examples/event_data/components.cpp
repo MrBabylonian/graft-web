@@ -2,8 +2,8 @@
 // form fields the browser dom delivers through Event. The @markup{}
 // block below is rewritten into graft builder calls by graft-transpile
 // before this file is compiled.
+#include <concepts>
 #include <cstddef>
-#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -23,25 +23,13 @@ std::string format_text_or_dash(const std::optional<std::string>& text) {
 
 std::string format_flag(bool enabled) { return enabled ? "1" : "0"; }
 
-std::string format_integer_or_dash(const std::optional<int>& number) {
+template <typename Number>
+  requires(std::integral<Number> || std::floating_point<Number>)
+std::string format_number_or_dash(const std::optional<Number>& number) {
   if (!number.has_value()) {
     return "-";
   }
   return std::to_string(*number);
-}
-
-std::string format_unsigned_or_dash(const std::optional<std::uint32_t>& number) {
-  if (!number.has_value()) {
-    return "-";
-  }
-  return std::to_string(*number);
-}
-
-std::string format_coordinate_or_dash(const std::optional<double>& coordinate) {
-  if (!coordinate.has_value()) {
-    return "-";
-  }
-  return std::to_string(*coordinate);
 }
 
 std::string join_file_names(const std::vector<std::string>& file_names) {
@@ -66,12 +54,12 @@ std::string format_key_result(const Event& event) {
 }
 
 std::string format_click_result(const Event& event) {
-  return "button=" + format_integer_or_dash(event.button()) +
-         ";buttons=" + format_unsigned_or_dash(event.buttons()) +
-         ";client_x=" + format_coordinate_or_dash(event.client_x()) +
-         ";client_y=" + format_coordinate_or_dash(event.client_y()) +
-         ";page_x=" + format_coordinate_or_dash(event.page_x()) +
-         ";page_y=" + format_coordinate_or_dash(event.page_y());
+  return "button=" + format_number_or_dash(event.button()) +
+         ";buttons=" + format_number_or_dash(event.buttons()) +
+         ";client_x=" + format_number_or_dash(event.client_x()) +
+         ";client_y=" + format_number_or_dash(event.client_y()) +
+         ";page_x=" + format_number_or_dash(event.page_x()) +
+         ";page_y=" + format_number_or_dash(event.page_y());
 }
 
 std::string format_check_result(const Event& event) {
@@ -79,7 +67,7 @@ std::string format_check_result(const Event& event) {
 }
 
 std::string format_select_result(const Event& event) {
-  return "selected_index=" + format_integer_or_dash(event.selected_index()) +
+  return "selected_index=" + format_number_or_dash(event.selected_index()) +
          ";value=" + format_text_or_dash(event.target_value());
 }
 

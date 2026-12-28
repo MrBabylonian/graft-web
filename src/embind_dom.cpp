@@ -86,14 +86,23 @@ std::optional<double> read_finite_number_property(const val& object,
   return number;
 }
 
-std::optional<int> read_integer_property(const val& object, std::string_view property_name) {
+std::optional<double> read_whole_number_property(const val& object,
+                                                 std::string_view property_name) {
   const auto number = read_finite_number_property(object, property_name);
+  if (!number || std::trunc(*number) != *number) {
+    return std::nullopt;
+  }
+  return number;
+}
+
+std::optional<int> read_integer_property(const val& object, std::string_view property_name) {
+  const auto number = read_whole_number_property(object, property_name);
   if (!number) {
     return std::nullopt;
   }
   const double minimum = static_cast<double>(std::numeric_limits<int>::min());
   const double maximum = static_cast<double>(std::numeric_limits<int>::max());
-  if (std::trunc(*number) != *number || *number < minimum || *number > maximum) {
+  if (*number < minimum || *number > maximum) {
     return std::nullopt;
   }
   return static_cast<int>(*number);
@@ -101,12 +110,12 @@ std::optional<int> read_integer_property(const val& object, std::string_view pro
 
 std::optional<std::uint32_t> read_unsigned_property(const val& object,
                                                     std::string_view property_name) {
-  const auto number = read_finite_number_property(object, property_name);
+  const auto number = read_whole_number_property(object, property_name);
   if (!number) {
     return std::nullopt;
   }
   const double maximum = static_cast<double>(std::numeric_limits<std::uint32_t>::max());
-  if (std::trunc(*number) != *number || *number < 0.0 || *number > maximum) {
+  if (*number < 0.0 || *number > maximum) {
     return std::nullopt;
   }
   return static_cast<std::uint32_t>(*number);

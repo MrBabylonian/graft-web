@@ -12,9 +12,11 @@
 #include "graft/component.hpp"
 #include "graft/event.hpp"
 #include "graft/state.hpp"
+#include "mounted.hpp"
 
 using namespace graft;
 using graft::test::FakeDom;
+using graft::test::Mounted;
 
 namespace {
 
@@ -458,18 +460,13 @@ TEST(EventDispatch, BrowserClickFiresEachMatchingHandlerOnce) {
 }
 
 TEST(EventDispatch, HandlerSeesKeyboardAndModifierData) {
-  FakeDom fake_dom;
-  const DomNodeId host = *fake_dom.create_element("main", std::nullopt);
   std::optional<Event> received;
-  Reconciler reconciler{fake_dom};
-  ASSERT_TRUE(reconciler
-                  .mount(element("input")
-                             .event("keydown", [&received](Event& event) { received = event; })
-                             .build(),
-                         host)
-                  .has_value());
-  fake_dom.fire_browser_event(
-      fake_dom.find_node(host)->child_ids.front(), "keydown",
+  Mounted mounted{element("input")
+                      .event("keydown", [&received](Event& event) { received = event; })
+                      .build()};
+  ASSERT_TRUE(mounted.mount_result.has_value());
+  mounted.dom.fire_browser_event(
+      mounted.dom.find_node(mounted.parent)->child_ids.front(), "keydown",
       EventData{.key = "A", .code = "KeyA", .repeat = true,
                 .ctrl_pressed = true, .shift_pressed = true,
                 .alt_pressed = true, .meta_pressed = true});
@@ -484,18 +481,13 @@ TEST(EventDispatch, HandlerSeesKeyboardAndModifierData) {
 }
 
 TEST(EventDispatch, HandlerSeesMouseData) {
-  FakeDom fake_dom;
-  const DomNodeId host = *fake_dom.create_element("main", std::nullopt);
   std::optional<Event> received;
-  Reconciler reconciler{fake_dom};
-  ASSERT_TRUE(reconciler
-                  .mount(element("button")
-                             .event("click", [&received](Event& event) { received = event; })
-                             .build(),
-                         host)
-                  .has_value());
-  fake_dom.fire_browser_event(
-      fake_dom.find_node(host)->child_ids.front(), "click",
+  Mounted mounted{element("button")
+                      .event("click", [&received](Event& event) { received = event; })
+                      .build()};
+  ASSERT_TRUE(mounted.mount_result.has_value());
+  mounted.dom.fire_browser_event(
+      mounted.dom.find_node(mounted.parent)->child_ids.front(), "click",
       EventData{.client_x = 12.5, .client_y = 34.5, .page_x = 112.5,
                 .page_y = 134.5, .button = 2, .buttons = 6u});
   ASSERT_TRUE(received.has_value());
@@ -520,18 +512,13 @@ TEST(EventDispatch, HandlerSeesMouseData) {
 }
 
 TEST(EventDispatch, HandlerSeesFormStateData) {
-  FakeDom fake_dom;
-  const DomNodeId host = *fake_dom.create_element("main", std::nullopt);
   std::optional<Event> received;
-  Reconciler reconciler{fake_dom};
-  ASSERT_TRUE(reconciler
-                  .mount(element("select")
-                             .event("change", [&received](Event& event) { received = event; })
-                             .build(),
-                         host)
-                  .has_value());
-  fake_dom.fire_browser_event(
-      fake_dom.find_node(host)->child_ids.front(), "change",
+  Mounted mounted{element("select")
+                      .event("change", [&received](Event& event) { received = event; })
+                      .build()};
+  ASSERT_TRUE(mounted.mount_result.has_value());
+  mounted.dom.fire_browser_event(
+      mounted.dom.find_node(mounted.parent)->child_ids.front(), "change",
       EventData{.target_value = "beta", .checked = true, .selected = true,
                 .selected_index = 1, .files = {"a.txt", "b.txt"}});
   ASSERT_TRUE(received.has_value());
@@ -556,61 +543,49 @@ TEST(EventDispatch, HandlerSeesFormStateData) {
 }
 
 TEST(EventDispatch, MultipleHandlersSeeSameEventData) {
-  FakeDom fake_dom;
-  const DomNodeId host = *fake_dom.create_element("main", std::nullopt);
   std::optional<std::string> first_key;
   std::optional<bool> first_checked;
   std::optional<std::string> second_key;
   std::optional<bool> second_checked;
   bool second_prevented{false};
-  Reconciler reconciler{fake_dom};
-  ASSERT_TRUE(reconciler
-                  .mount(element("button")
-                             .event("click",
-                                    [&first_key, &first_checked](Event& event) {
-                                      first_key = event.key();
-                                      first_checked = event.checked();
-                                    })
-                             .event("click",
-                                    [&second_key, &second_checked,
-                                     &second_prevented](Event& event) {
-                                      second_key = event.key();
-                                      second_checked = event.checked();
-                                      event.prevent_default();
-                                      second_prevented = event.is_default_prevented();
-                                    })
-                             .child(text_node("go"))
-                             .build(),
-                         host)
-                  .has_value());
+  Mounted mounted{
+      element("button")
+          .event("click",
+                 [&first_key, &first_checked](Event& event) {
+                   first_key = event.key();
+                   first_checked = event.checked();
+                 })
+          .event("click",
+                 [&second_key, &second_checked, &second_prevented](Event& event) {
+                   second_key = event.key();
+                   second_checked = event.checked();
+                   event.prevent_default();
+                   second_prevented = event.is_default_prevented();
+                 })
+          .child(text_node("go"))
+          .build()};
+  ASSERT_TRUE(mounted.mount_result.has_value());
 
-  fake_dom.fire_browser_event(fake_dom.find_node(host)->child_ids.front(), "click",
-                              EventData{.key = "Enter", .checked = true});
+  mounted.dom.fire_browser_event(mounted.dom.find_node(mounted.parent)->child_ids.front(),
+                                  "click", EventData{.key = "Enter", .checked = true});
 
   EXPECT_EQ(first_key, std::optional<std::string>{"Enter"});
   EXPECT_EQ(second_key, first_key);
   EXPECT_EQ(first_checked, std::optional<bool>{true});
   EXPECT_EQ(second_checked, first_checked);
   EXPECT_TRUE(second_prevented);
-  EXPECT_EQ(fake_dom.prevented_defaults(), 1);
+  EXPECT_EQ(mounted.dom.prevented_defaults(), 1);
 }
 
 TEST(EventDispatch, DirectDispatchCarriesEventData) {
-  FakeDom fake_dom;
-  const DomNodeId host = *fake_dom.create_element("main", std::nullopt);
   std::optional<Event> received;
-  Reconciler reconciler{fake_dom};
-  auto mount_result = reconciler
-                          .mount(element("input")
-                                     .event("keydown", [&received](Event& event) {
-                                       received = event;
-                                     })
-                                     .build(),
-                                 host);
-  ASSERT_TRUE(mount_result.has_value());
+  Mounted mounted{element("input")
+                      .event("keydown", [&received](Event& event) { received = event; })
+                      .build()};
+  ASSERT_TRUE(mounted.mount_result.has_value());
 
-  reconciler.dispatch_event("keydown", *mount_result,
-                            Event{EventData{.key = "Q", .shift_pressed = true}});
+  mounted.reconciler.dispatch_event("keydown", *mounted.mount_result,
+                                    Event{EventData{.key = "Q", .shift_pressed = true}});
 
   ASSERT_TRUE(received.has_value());
   EXPECT_EQ(received->key(), std::optional<std::string>{"Q"});
@@ -619,18 +594,14 @@ TEST(EventDispatch, DirectDispatchCarriesEventData) {
 }
 
 TEST(EventDispatch, AbsentEventDataLeavesOptionalFieldsEmpty) {
-  FakeDom fake_dom;
-  const DomNodeId host = *fake_dom.create_element("main", std::nullopt);
   std::optional<Event> received;
-  Reconciler reconciler{fake_dom};
-  ASSERT_TRUE(reconciler
-                  .mount(element("button")
-                             .event("click", [&received](Event& event) { received = event; })
-                             .build(),
-                         host)
-                  .has_value());
+  Mounted mounted{element("button")
+                      .event("click", [&received](Event& event) { received = event; })
+                      .build()};
+  ASSERT_TRUE(mounted.mount_result.has_value());
 
-  fake_dom.fire_browser_event(fake_dom.find_node(host)->child_ids.front(), "click");
+  mounted.dom.fire_browser_event(mounted.dom.find_node(mounted.parent)->child_ids.front(),
+                                  "click");
 
   ASSERT_TRUE(received.has_value());
   EXPECT_FALSE(received->target_value().has_value());
