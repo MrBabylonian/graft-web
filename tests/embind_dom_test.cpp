@@ -471,10 +471,10 @@ int main() {
   auto select_element = dom.create_element("select", std::nullopt);
   CHECK(select_element.has_value());
   page_body.call<void>("appendChild", dom.node_val(*select_element));
-  val select_val = dom.node_val(*select_element);
-  select_val.set("innerHTML", std::string{
+  val select_node = dom.node_val(*select_element);
+  select_node.set("innerHTML", std::string{
       "<option value=\"alpha\">alpha</option><option value=\"beta\">beta</option>"});
-  select_val.set("selectedIndex", 1);
+  select_node.set("selectedIndex", 1);
   EventData select_data;
   CHECK(dom.set_event_listener(
                 *select_element, "change",
@@ -482,7 +482,7 @@ int main() {
                   select_data = std::move(event_data);
                 }))
             .has_value());
-  CHECK(select_val.call<bool>(
+  CHECK(select_node.call<bool>(
       "dispatchEvent", val::global("Event").new_(std::string{"change"}, change_init)));
   CHECK(select_data.target_value == std::optional<std::string>{"beta"});
   CHECK(select_data.selected_index == std::optional<int>{1});
@@ -490,8 +490,8 @@ int main() {
   auto option_element = dom.create_element("option", std::nullopt);
   CHECK(option_element.has_value());
   page_body.call<void>("appendChild", dom.node_val(*option_element));
-  val option_val = dom.node_val(*option_element);
-  option_val.set("selected", true);
+  val option_node = dom.node_val(*option_element);
+  option_node.set("selected", true);
   EventData option_data;
   CHECK(dom.set_event_listener(
                 *option_element, "change",
@@ -499,11 +499,11 @@ int main() {
                   option_data = std::move(event_data);
                 }))
             .has_value());
-  CHECK(option_val.call<bool>(
+  CHECK(option_node.call<bool>(
       "dispatchEvent", val::global("Event").new_(std::string{"change"}, change_init)));
   CHECK(option_data.selected == std::optional<bool>{true});
-  option_val.set("selected", false);
-  CHECK(option_val.call<bool>(
+  option_node.set("selected", false);
+  CHECK(option_node.call<bool>(
       "dispatchEvent", val::global("Event").new_(std::string{"change"}, change_init)));
   CHECK(option_data.selected == std::optional<bool>{false});
 
@@ -519,8 +519,8 @@ int main() {
                   upload_data = std::move(event_data);
                 }))
             .has_value());
-  val upload_val = dom.node_val(*upload_input);
-  CHECK(upload_val.call<bool>(
+  val upload_node = dom.node_val(*upload_input);
+  CHECK(upload_node.call<bool>(
       "dispatchEvent", val::global("Event").new_(std::string{"change"}, change_init)));
   CHECK(upload_data.files.empty());
   val transfer = val::global("DataTransfer").new_();
@@ -530,8 +530,8 @@ int main() {
                             val::global("File").new_(empty_file_parts, std::string{"one.txt"}));
   transfer_items.call<void>("add",
                             val::global("File").new_(empty_file_parts, std::string{"two.txt"}));
-  upload_val.set("files", transfer["files"]);
-  CHECK(upload_val.call<bool>(
+  upload_node.set("files", transfer["files"]);
+  CHECK(upload_node.call<bool>(
       "dispatchEvent", val::global("Event").new_(std::string{"change"}, change_init)));
   const std::vector<std::string> expected_upload_names{"one.txt", "two.txt"};
   CHECK(upload_data.files == expected_upload_names);
@@ -572,12 +572,12 @@ int main() {
                   wrong_data = std::move(event_data);
                 }))
             .has_value());
-  val wrong_target_val = dom.node_val(*wrong_target);
-  wrong_target_val.set("value", 7);
-  wrong_target_val.set("checked", std::string{"yes"});
-  wrong_target_val.set("selected", 1);
-  wrong_target_val.set("selectedIndex", std::string{"2"});
-  wrong_target_val.set("files", 7);
+  val wrong_target_node = dom.node_val(*wrong_target);
+  wrong_target_node.set("value", 7);
+  wrong_target_node.set("checked", std::string{"yes"});
+  wrong_target_node.set("selected", 1);
+  wrong_target_node.set("selectedIndex", std::string{"2"});
+  wrong_target_node.set("files", 7);
   val wrong_event = val::global("Event").new_(std::string{"ping"});
   wrong_event.set("key", 7);
   wrong_event.set("code", true);
@@ -592,7 +592,7 @@ int main() {
   wrong_event.set("pageY", 5);
   wrong_event.set("button", std::string{"0"});
   wrong_event.set("buttons", true);
-  CHECK(wrong_target_val.call<bool>("dispatchEvent", wrong_event));
+  CHECK(wrong_target_node.call<bool>("dispatchEvent", wrong_event));
   CHECK(!wrong_data.target_value.has_value());
   CHECK(!wrong_data.key.has_value());
   CHECK(!wrong_data.code.has_value());
@@ -616,8 +616,8 @@ int main() {
                   guard_data = std::move(event_data);
                 }))
             .has_value());
-  val guard_target_val = dom.node_val(*guard_target);
-  guard_target_val.set("selectedIndex", 1.5);
+  val guard_target_node = dom.node_val(*guard_target);
+  guard_target_node.set("selectedIndex", 1.5);
   val mixed_files = val::object();
   mixed_files.set("length", 4);
   val kept_file = val::object();
@@ -630,7 +630,7 @@ int main() {
   mixed_files.set("1", numeric_name_file);
   mixed_files.set("2", std::string{"not-an-object"});
   mixed_files.set("3", last_file);
-  guard_target_val.set("files", mixed_files);
+  guard_target_node.set("files", mixed_files);
   val guarded_event = val::global("Event").new_(std::string{"ping"});
   guarded_event.set("clientX", std::numeric_limits<double>::quiet_NaN());
   guarded_event.set("clientY", std::numeric_limits<double>::infinity());
@@ -638,7 +638,7 @@ int main() {
   guarded_event.set("pageY", 2.5);
   guarded_event.set("button", 1.5);
   guarded_event.set("buttons", -1);
-  CHECK(guard_target_val.call<bool>("dispatchEvent", guarded_event));
+  CHECK(guard_target_node.call<bool>("dispatchEvent", guarded_event));
   CHECK(!guard_data.client_x.has_value() && !guard_data.client_y.has_value());
   CHECK(!guard_data.page_x.has_value());
   CHECK(guard_data.page_y == std::optional<double>{2.5});
@@ -650,21 +650,21 @@ int main() {
   val out_of_range_event = val::global("Event").new_(std::string{"ping"});
   out_of_range_event.set("button", 2147483648.0);
   out_of_range_event.set("buttons", 4294967296.0);
-  guard_target_val.set("selectedIndex", 2147483648.0);
+  guard_target_node.set("selectedIndex", 2147483648.0);
   val invalid_length_files = val::object();
   invalid_length_files.set("length", std::string{"2"});
-  guard_target_val.set("files", invalid_length_files);
-  CHECK(guard_target_val.call<bool>("dispatchEvent", out_of_range_event));
+  guard_target_node.set("files", invalid_length_files);
+  CHECK(guard_target_node.call<bool>("dispatchEvent", out_of_range_event));
   CHECK(!guard_data.button.has_value() && !guard_data.buttons.has_value());
   CHECK(!guard_data.selected_index.has_value());
   CHECK(guard_data.files.empty());
 
   val negative_index_event = val::global("Event").new_(std::string{"ping"});
-  guard_target_val.set("selectedIndex", -1);
+  guard_target_node.set("selectedIndex", -1);
   val empty_files = val::object();
   empty_files.set("length", 0);
-  guard_target_val.set("files", empty_files);
-  CHECK(guard_target_val.call<bool>("dispatchEvent", negative_index_event));
+  guard_target_node.set("files", empty_files);
+  CHECK(guard_target_node.call<bool>("dispatchEvent", negative_index_event));
   CHECK(guard_data.selected_index == std::optional<int>{-1});
   CHECK(guard_data.files.empty());
 
