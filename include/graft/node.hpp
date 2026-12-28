@@ -1,11 +1,14 @@
 #pragma once
 
+#include <concepts>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <typeindex>
+#include <type_traits>
 #include <vector>
 
 #include "graft/dom.hpp"
@@ -13,6 +16,33 @@
 #include "graft/element_ref.hpp"
 
 namespace graft {
+
+// What a node key accepts: text, or a number other than a boolean.
+template <typename KeyValue>
+concept ValidKeyValue =
+    std::convertible_to<KeyValue, std::string_view> ||
+    ((std::integral<KeyValue> || std::floating_point<KeyValue>) &&
+     !std::same_as<std::decay_t<KeyValue>, bool>);
+
+namespace detail {
+
+// Text form of a scalar attribute or key value.
+template <typename Value>
+std::string to_text(const Value& value) {
+  if constexpr (std::integral<Value> || std::floating_point<Value>) {
+    return std::to_string(value);
+  } else {
+    return std::string{value};
+  }
+}
+
+}  // namespace detail
+
+// The one conversion element and component keys both use.
+template <ValidKeyValue KeyValue>
+std::string normalize_key(const KeyValue& key) {
+  return detail::to_text(key);
+}
 
 class ComponentBase;
 class ComponentScope;

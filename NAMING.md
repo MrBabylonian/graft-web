@@ -22,6 +22,10 @@ conflict on a name choice, the global file wins.
 - The transpiler binary is `graft-transpile`; its source directory is
   `tools/graft-transpile`. Hyphens in the binary name are a package
   convention, not an identifier.
+- Component functions invoked as capitalised markup tags are the one
+  exception: their names are `PascalCase` to match the tag, with the
+  matching `<TagName>Props` type, so `@markup{<Counter />}` calls
+  `Node Counter(CounterProps props)`. All other functions stay `snake_case`.
 - Private members use `private:` sections. No leading underscore.
 
 ## 2. Name choice — global NAMING.md

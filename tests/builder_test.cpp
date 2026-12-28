@@ -12,6 +12,21 @@ static_assert(requires { element("button").event("click", [] {}); });
 static_assert(requires { element("button").event("click", [](Event) {}); });
 static_assert(requires { element("button").event("click", [] {}, true); });
 
+struct BuilderComponentProps {
+  int number{0};
+};
+
+Node builder_component_view(BuilderComponentProps props) {
+  return text_node(std::to_string(props.number));
+}
+
+static_assert(requires {
+  component<BuilderComponentProps>(&builder_component_view, BuilderComponentProps{.number = 1});
+});
+static_assert(requires {
+  component<BuilderComponentProps>(&builder_component_view, BuilderComponentProps{.number = 1}, 7);
+});
+
 TEST(Builder, BuildsButtonWithAttributeEventAndTextChild) {
   int invocation_count{0};
   const Node root = element("button")

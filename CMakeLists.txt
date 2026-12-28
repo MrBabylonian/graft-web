@@ -61,6 +61,27 @@ function(graft_add_browser_module module_name)
     "SHELL:-sEXPORTED_RUNTIME_METHODS=callMain")
 endfunction()
 
+# A browser module whose component source uses @markup{}: the transpiler
+# rewrites a generated copy into the build directory before compilation.
+# It runs as a host binary when one is available; in a wasm-only build it
+# runs through node against the wasm module built alongside.
+function(graft_add_transpiled_browser_module module_name component_source main_source)
+  set(generated_source "${CMAKE_CURRENT_BINARY_DIR}/${module_name}_gen.cpp")
+  if(CMAKE_CROSSCOMPILING)
+    set(transpile_command
+      node "${CMAKE_CURRENT_BINARY_DIR}/graft-transpile.js"
+      "${component_source}" "${generated_source}")
+  else()
+    set(transpile_command graft-transpile "${component_source}" "${generated_source}")
+  endif()
+  add_custom_command(
+    OUTPUT "${generated_source}"
+    COMMAND ${transpile_command}
+    DEPENDS graft-transpile "${component_source}"
+    COMMENT "Transpiling ${component_source}")
+  graft_add_browser_module(${module_name} "${generated_source}" "${main_source}")
+endfunction()
+
 if(GRAFT_ENABLE_EMBIND)
   if(NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
     message(WARNING "GRAFT_ENABLE_EMBIND is set but the target is not Emscripten; "
@@ -79,30 +100,17 @@ if(GRAFT_ENABLE_EMBIND)
     # reported through a custom callback.
     graft_add_browser_module(failure_example examples/failure/main.cpp)
 
-    # The Counter example: same browser-loaded wasm module shape as
-    # the test above. Its component source uses @markup{}, so the
-    # transpiler rewrites a copy into the build directory before
-    # compilation. The transpiler runs as a host binary when one is
-    # available (native builds); in the wasm-only configuration it
-    # runs through node against the wasm module built alongside.
-    set(counter_generated_source "${CMAKE_CURRENT_BINARY_DIR}/counter_gen.cpp")
-    if(CMAKE_CROSSCOMPILING)
-      set(counter_transpile_command
-        node "${CMAKE_CURRENT_BINARY_DIR}/graft-transpile.js"
-        "${CMAKE_CURRENT_SOURCE_DIR}/examples/counter/counter.cpp"
-        "${counter_generated_source}")
-    else()
-      set(counter_transpile_command
-        graft-transpile
-        "${CMAKE_CURRENT_SOURCE_DIR}/examples/counter/counter.cpp"
-        "${counter_generated_source}")
-    endif()
-    add_custom_command(
-      OUTPUT "${counter_generated_source}"
-      COMMAND ${counter_transpile_command}
-      DEPENDS graft-transpile "${CMAKE_CURRENT_SOURCE_DIR}/examples/counter/counter.cpp"
-      COMMENT "Transpiling examples/counter/counter.cpp")
-    graft_add_browser_module(counter_example "${counter_generated_source}" examples/counter/main.cpp)
+    # The Counter example: its component source uses @markup{}, so the
+    # transpiler rewrites a generated copy into the build directory.
+    graft_add_transpiled_browser_module(counter_example
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/counter/counter.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/counter/main.cpp")
+
+    # The component tags example: two sibling component tags, each
+    # with its own hook state.
+    graft_add_transpiled_browser_module(component_tags_example
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/component_tags/components.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/component_tags/main.cpp")
 
     # The hydration example: server-renders in wasm, lets the browser
     # parse the markup, then hydrates it.

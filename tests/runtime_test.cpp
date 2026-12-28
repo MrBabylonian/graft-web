@@ -17,12 +17,15 @@
 #include "graft/failure_reporter.hpp"
 #include "graft/render.hpp"
 #include "graft/scheduler.hpp"
+#include "graft/server_renderer.hpp"
 #include "graft/state.hpp"
 #include "queued_flush_strategy.hpp"
+#include "server_page.hpp"
 
 using namespace graft;
 using graft::test::FakeDom;
 using graft::test::QueuedFlushStrategy;
+using graft::test::ServerPage;
 
 namespace {
 
@@ -72,6 +75,78 @@ Node parent_with_leaving_child(bool child_present) {
       }));
     }
     return std::move(box).build();
+  });
+}
+
+struct TagHelperProps {
+  int value{0};
+};
+
+Node tag_helper_view(TagHelperProps props) {
+  return element("p").child(text_node(std::to_string(props.value))).build();
+}
+
+Node tag_helper_other(TagHelperProps /*unused_props*/) {
+  return element("p").child(text_node("other")).build();
+}
+
+struct LabeledCounterProps {
+  int start{0};
+  std::string label;
+};
+
+Node labeled_counter_view(LabeledCounterProps props) {
+  const State<int> count = use_state<int>(props.start);
+  return element("button")
+      .event("click", [count] { count.set(count.get() + 1); })
+      .child(text_node(props.label + ":" + std::to_string(count.get())))
+      .build();
+}
+
+struct CounterProps {
+  int start{0};
+};
+
+Node counter_view(CounterProps props) {
+  const State<int> count = use_state<int>(props.start);
+  return element("div")
+      .child(element("button")
+                 .event("click", [count] { count.set(count.get() + 1); })
+                 .child(text_node("+"))
+                 .build())
+      .child(text_node(std::to_string(count.get())))
+      .build();
+}
+
+struct IsolationProps {
+  bool show_child{false};
+  std::string label;
+};
+
+Node isolation_parent(IsolationProps props) {
+  Node child = Node{FragmentNode{}};
+  if (props.show_child) {
+    child = component<CounterProps>(&counter_view, CounterProps{.start = 5});
+  }
+  const State<std::string> label = use_state<std::string>(props.label);
+  return element("div")
+      .child(std::move(child))
+      .child(element("p").child(text_node(label.get())).build())
+      .build();
+}
+
+Node first_view(TagHelperProps /*unused_props*/) {
+  return element("p").child(text_node(std::to_string(use_state<int>(1).get()))).build();
+}
+
+Node second_view(TagHelperProps /*unused_props*/) {
+  return element("p").child(text_node(std::to_string(use_state<int>(2).get()))).build();
+}
+
+Node legacy_component_view(TagHelperProps props) {
+  return component_of([props] {
+    const State<int> count = use_state<int>(props.value);
+    return element("p").child(text_node("legacy:" + std::to_string(count.get()))).build();
   });
 }
 
@@ -1014,5 +1089,210 @@ TEST(Runtime, StateSetByACleanupDuringRemovalDoesNotRenderTheRemovedComponent) {
   ASSERT_TRUE(root_result->update(element("div").build()).has_value());
 
   EXPECT_EQ(render_count, 1);
+  EXPECT_TRUE(fake_dom.rejected_calls().empty());
+}
+
+TEST(Runtime, ComponentTagHelperProducesComponentPosition) {
+  const Node node = component<TagHelperProps>(&tag_helper_view, TagHelperProps{.value = 3});
+  const auto* component_node = std::get_if<ComponentNode>(&node);
+  ASSERT_NE(component_node, nullptr);
+  EXPECT_FALSE(component_node->key.has_value());
+  auto first_instance = component_node->construct_component();
+  auto second_instance = component_node->construct_component();
+  ASSERT_NE(first_instance, nullptr);
+  ASSERT_NE(second_instance, nullptr);
+  EXPECT_EQ(first_instance->identity(), second_instance->identity());
+  EXPECT_EQ(render_to_string(node), "<p>3</p>");
+}
+
+TEST(Runtime, ComponentTagHelperIdentityUsesFunctionAddress) {
+  const Node first_node = component<TagHelperProps>(&tag_helper_view, TagHelperProps{});
+  const Node second_node = component<TagHelperProps>(&tag_helper_other, TagHelperProps{});
+  const auto* first_component = std::get_if<ComponentNode>(&first_node);
+  const auto* second_component = std::get_if<ComponentNode>(&second_node);
+  ASSERT_NE(first_component, nullptr);
+  ASSERT_NE(second_component, nullptr);
+  auto first_instance = first_component->construct_component();
+  auto first_again = first_component->construct_component();
+  auto second_instance = second_component->construct_component();
+  ASSERT_NE(first_instance, nullptr);
+  ASSERT_NE(first_again, nullptr);
+  ASSERT_NE(second_instance, nullptr);
+  EXPECT_NE(first_instance->identity(), second_instance->identity());
+  EXPECT_EQ(first_instance->identity(), first_again->identity());
+  EXPECT_EQ(first_instance->identity().type,
+            std::type_index(typeid(Node (*)(TagHelperProps))));
+  EXPECT_EQ(first_instance->identity().function,
+            reinterpret_cast<const void*>(&tag_helper_view));
+}
+
+TEST(Runtime, ComponentTagHelperKeyMatchesElementKeyRules) {
+  const Node string_keyed = component<TagHelperProps>(&tag_helper_view, {}, std::string{"row"});
+  const auto* string_component = std::get_if<ComponentNode>(&string_keyed);
+  ASSERT_NE(string_component, nullptr);
+  EXPECT_EQ(string_component->key, std::optional<std::string>{"row"});
+
+  const Node integer_keyed = component<TagHelperProps>(&tag_helper_view, {}, 42);
+  const auto* integer_component = std::get_if<ComponentNode>(&integer_keyed);
+  ASSERT_NE(integer_component, nullptr);
+  EXPECT_EQ(integer_component->key, std::optional<std::string>{"42"});
+
+  const Node unkeyed = component<TagHelperProps>(&tag_helper_view, {});
+  const auto* unkeyed_component = std::get_if<ComponentNode>(&unkeyed);
+  ASSERT_NE(unkeyed_component, nullptr);
+  EXPECT_FALSE(unkeyed_component->key.has_value());
+}
+
+TEST(Runtime, ComponentTagHelperKeepsStateAndSeesNewProps) {
+  FakeDom fake_dom;
+  const DomNodeId host = *fake_dom.create_element("main", std::nullopt);
+  auto root = RenderRoot::create(
+      fake_dom,
+      component<LabeledCounterProps>(&labeled_counter_view,
+                                     LabeledCounterProps{.start = 5, .label = "a"}),
+      host);
+  ASSERT_TRUE(root.has_value());
+  const DomNodeId button = fake_dom.find_node(host)->child_ids.front();
+  fake_dom.fire_browser_event(button, "click");
+  EXPECT_EQ(fake_dom.describe(host), "<main><button>'a:6'</button></main>");
+
+  ASSERT_TRUE(root->update(component<LabeledCounterProps>(
+                               &labeled_counter_view,
+                               LabeledCounterProps{.start = 99, .label = "b"}))
+                  .has_value());
+  EXPECT_EQ(fake_dom.describe(host), "<main><button>'b:6'</button></main>");
+}
+
+TEST(Runtime, ComponentTagHelperSiblingsKeepSeparateState) {
+  FakeDom fake_dom;
+  const DomNodeId host = *fake_dom.create_element("main", std::nullopt);
+  auto root = RenderRoot::create(
+      fake_dom,
+      element("div")
+          .child(component<CounterProps>(&counter_view, CounterProps{.start = 0}))
+          .child(component<CounterProps>(&counter_view, CounterProps{.start = 10}))
+          .build(),
+      host);
+  ASSERT_TRUE(root.has_value());
+  const DomNodeId container = fake_dom.find_node(host)->child_ids.front();
+  const DomNodeId first_counter = fake_dom.find_node(container)->child_ids.front();
+  const DomNodeId first_button = fake_dom.find_node(first_counter)->child_ids.front();
+  fake_dom.fire_browser_event(first_button, "click");
+
+  EXPECT_EQ(fake_dom.describe(host),
+            "<main><div><div><button>'+'</button>'1'</div>"
+            "<div><button>'+'</button>'10'</div></div></main>");
+}
+
+TEST(Runtime, ComponentTagHelperDoesNotUseCallerHookSlots) {
+  FakeDom fake_dom;
+  const DomNodeId host = *fake_dom.create_element("main", std::nullopt);
+  auto root = RenderRoot::create(
+      fake_dom,
+      component<IsolationProps>(&isolation_parent,
+                                IsolationProps{.show_child = true, .label = "parent"}),
+      host);
+  ASSERT_TRUE(root.has_value());
+  EXPECT_EQ(fake_dom.describe(host),
+            "<main><div><div><button>'+'</button>'5'</div><p>'parent'</p></div></main>");
+
+  ASSERT_TRUE(root->update(component<IsolationProps>(
+                               &isolation_parent,
+                               IsolationProps{.show_child = false, .label = "parent"}))
+                  .has_value());
+
+  EXPECT_EQ(fake_dom.describe(host), "<main><div><p>'parent'</p></div></main>");
+  EXPECT_TRUE(fake_dom.rejected_calls().empty());
+}
+
+TEST(Runtime, ComponentTagHelperDifferentFunctionStartsFresh) {
+  EXPECT_EQ(swapped(component<TagHelperProps>(&first_view, TagHelperProps{}),
+                    component<TagHelperProps>(&second_view, TagHelperProps{})),
+            "<main><div><p>'2'</p></div></main>");
+}
+
+TEST(Runtime, ComponentTagHelperKeyedReorderKeepsState) {
+  FakeDom fake_dom;
+  const DomNodeId host = *fake_dom.create_element("main", std::nullopt);
+  const auto list = [](bool reversed) {
+    Node first =
+        component<CounterProps>(&counter_view, CounterProps{.start = 1}, std::string{"a"});
+    Node second =
+        component<CounterProps>(&counter_view, CounterProps{.start = 10}, std::string{"b"});
+    ElementBuilder builder = element("ul");
+    if (reversed) {
+      builder.child(std::move(second)).child(std::move(first));
+    } else {
+      builder.child(std::move(first)).child(std::move(second));
+    }
+    return builder.build();
+  };
+  auto root = RenderRoot::create(fake_dom, list(false), host);
+  ASSERT_TRUE(root.has_value());
+  const DomNodeId list_node = fake_dom.find_node(host)->child_ids.front();
+  const DomNodeId first_component = fake_dom.find_node(list_node)->child_ids.front();
+  const DomNodeId first_button = fake_dom.find_node(first_component)->child_ids.front();
+  fake_dom.fire_browser_event(first_button, "click");
+  EXPECT_EQ(fake_dom.describe(host),
+            "<main><ul><div><button>'+'</button>'2'</div>"
+            "<div><button>'+'</button>'10'</div></ul></main>");
+
+  ASSERT_TRUE(root->update(list(true)).has_value());
+
+  EXPECT_EQ(fake_dom.describe(host),
+            "<main><ul><div><button>'+'</button>'10'</div>"
+            "<div><button>'+'</button>'2'</div></ul></main>");
+}
+
+TEST(Runtime, ComponentTagHelperKeyChangeStartsFresh) {
+  FakeDom fake_dom;
+  const DomNodeId host = *fake_dom.create_element("main", std::nullopt);
+  auto root = RenderRoot::create(
+      fake_dom,
+      component<CounterProps>(&counter_view, CounterProps{.start = 1}, std::string{"first"}),
+      host);
+  ASSERT_TRUE(root.has_value());
+  const DomNodeId container = fake_dom.find_node(host)->child_ids.front();
+  const DomNodeId button = fake_dom.find_node(container)->child_ids.front();
+  fake_dom.fire_browser_event(button, "click");
+  EXPECT_EQ(fake_dom.describe(host), "<main><div><button>'+'</button>'2'</div></main>");
+
+  ASSERT_TRUE(root->update(component<CounterProps>(&counter_view, CounterProps{.start = 1},
+                                                   std::string{"second"}))
+                  .has_value());
+
+  EXPECT_EQ(fake_dom.describe(host), "<main><div><button>'+'</button>'1'</div></main>");
+}
+
+TEST(Runtime, ComponentTagHelperHydratesAndUpdates) {
+  const Node tree = component<LabeledCounterProps>(
+      &labeled_counter_view, LabeledCounterProps{.start = 5, .label = "s"});
+  const std::string server_markup = render_to_string(tree);
+  EXPECT_NE(server_markup.find("<button"), std::string::npos);
+  EXPECT_NE(server_markup.find("s:5"), std::string::npos);
+
+  ServerPage page{tree};
+  ASSERT_TRUE(page.reconciler.hydrate(tree, page.host).has_value());
+  EXPECT_EQ(page.dom.node_count(), page.nodes_before);
+  const DomNodeId adopted_button = page.child_at(0);
+  page.dom.fire_browser_event(adopted_button, "click");
+  EXPECT_NE(page.dom.describe(page.host).find("s:6"), std::string::npos);
+}
+
+TEST(Runtime, ComponentTagHelperWrapsExistingComponentOf) {
+  FakeDom fake_dom;
+  const DomNodeId host = *fake_dom.create_element("main", std::nullopt);
+  auto root = RenderRoot::create(
+      fake_dom,
+      component<TagHelperProps>(&legacy_component_view, TagHelperProps{.value = 4}),
+      host);
+  ASSERT_TRUE(root.has_value());
+  EXPECT_EQ(fake_dom.describe(host), "<main><p>'legacy:4'</p></main>");
+
+  ASSERT_TRUE(root->update(component<TagHelperProps>(&legacy_component_view,
+                                                     TagHelperProps{.value = 7}))
+                  .has_value());
+
+  EXPECT_EQ(fake_dom.describe(host), "<main><p>'legacy:4'</p></main>");
   EXPECT_TRUE(fake_dom.rejected_calls().empty());
 }

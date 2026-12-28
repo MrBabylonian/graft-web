@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "graft/component.hpp"
 #include "graft/event.hpp"
 #include "graft/node.hpp"
 
@@ -38,11 +39,7 @@ class ElementBuilder {
 
   template <typename Self, AttributeValue Value>
   Self&& attribute(this Self&& self, std::string_view name, Value value) {
-    if constexpr (std::integral<Value> || std::floating_point<Value>) {
-      self.node_.attributes.push_back(Attribute{std::string{name}, std::to_string(value)});
-    } else {
-      self.node_.attributes.push_back(Attribute{std::string{name}, std::string{value}});
-    }
+    self.node_.attributes.push_back(Attribute{std::string{name}, detail::to_text(value)});
     return std::forward<Self>(self);
   }
 
@@ -78,16 +75,9 @@ class ElementBuilder {
     return std::forward<Self>(self);
   }
 
-  template <typename Self, typename KeyValue>
-  Self&& key(this Self&& self, KeyValue key) requires(
-      std::convertible_to<KeyValue, std::string_view> ||
-      ((std::integral<KeyValue> || std::floating_point<KeyValue>) &&
-       !std::same_as<std::decay_t<KeyValue>, bool>)) {
-    if constexpr (std::integral<KeyValue> || std::floating_point<KeyValue>) {
-      self.node_.key = std::to_string(key);
-    } else {
-      self.node_.key = std::string{key};
-    }
+  template <typename Self, ValidKeyValue KeyValue>
+  Self&& key(this Self&& self, KeyValue key) {
+    self.node_.key = normalize_key(key);
     return std::forward<Self>(self);
   }
 
