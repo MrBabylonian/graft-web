@@ -84,8 +84,7 @@ std::expected<void, DomError> EventDelegator::listen_on(DomNodeId capture_root,
   auto attach_result = dom_.set_event_listener(
       capture_root, event_name,
       [this, capture_root, event_name, alive = std::weak_ptr<void>{liveness_}](
-          const std::vector<DomNodeId>& stamped_lineage,
-          std::optional<std::string> target_value) -> EventOutcome {
+          const std::vector<DomNodeId>& stamped_lineage, EventData event_data) -> EventOutcome {
         if (alive.expired()) {
           return {};
         }
@@ -94,7 +93,7 @@ std::expected<void, DomError> EventDelegator::listen_on(DomNodeId capture_root,
         if (!target.has_value()) {
           return {};
         }
-        return dispatch(event_name, *target, Event{std::move(target_value)});
+        return dispatch(event_name, *target, Event{std::move(event_data)});
       });
   if (!attach_result.has_value()) {
     listened_.erase({capture_root, event_name});

@@ -17,9 +17,8 @@ using emscripten::val;
 // Wraps a listener body that asks nothing of the event.
 template <typename Body>
 static DomEventListener listening(Body body) {
-  return [body](const std::vector<DomNodeId>& lineage,
-                std::optional<std::string> value) mutable {
-    body(lineage, std::move(value));
+  return [body](const std::vector<DomNodeId>& lineage, EventData event_data) mutable {
+    body(lineage, std::move(event_data));
     return EventOutcome{};
   };
 }
@@ -93,10 +92,10 @@ int main() {
   val page_body = val::global()["document"]["body"];
   page_body.call<void>("appendChild", dom.node_val(*div));
   CHECK(dom.set_event_listener(*div, "click",
-                               listening([&](const std::vector<DomNodeId>& lineage, std::optional<std::string> value) {
+                               listening([&](const std::vector<DomNodeId>& lineage, EventData event_data) {
                                  ++fired;
                                  seen_target = lineage.empty() ? DomNodeId{} : lineage.front();
-                                 seen_value = std::move(value);
+                                 seen_value = std::move(event_data.target_value);
                                }))
             .has_value());
   // The identity token the dom hands out names the listener root;
@@ -119,7 +118,7 @@ int main() {
   // replacement only.
   int replace_fired = 0;
   CHECK(dom.set_event_listener(*div, "click",
-                               listening([&](const std::vector<DomNodeId>&, std::optional<std::string>) { ++replace_fired; }))
+                               listening([&](const std::vector<DomNodeId>&, EventData) { ++replace_fired; }))
             .has_value());
   button_val.call<void>("click");
   CHECK(fired == 1);
@@ -128,7 +127,7 @@ int main() {
   // Detaching by setting an empty listener removes the handler:
   // further clicks fire nothing.
   CHECK(dom.set_event_listener(*div, "click",
-                               listening([](const std::vector<DomNodeId>&, std::optional<std::string>) {}))
+                               listening([](const std::vector<DomNodeId>&, EventData) {}))
             .has_value());
   button_val.call<void>("click");
   CHECK(replace_fired == 1);
@@ -140,10 +139,10 @@ int main() {
   int div_inputs = 0;
   int second_clicks = 0;
   CHECK(dom.set_event_listener(*div, "click",
-                               listening([&](const std::vector<DomNodeId>&, std::optional<std::string>) { ++div_clicks; }))
+                               listening([&](const std::vector<DomNodeId>&, EventData) { ++div_clicks; }))
             .has_value());
   CHECK(dom.set_event_listener(*div, "input",
-                               listening([&](const std::vector<DomNodeId>&, std::optional<std::string>) { ++div_inputs; }))
+                               listening([&](const std::vector<DomNodeId>&, EventData) { ++div_inputs; }))
             .has_value());
   auto second_root = dom.create_element("section", std::nullopt);
   auto second_button = dom.create_element("button", std::nullopt);
@@ -151,7 +150,7 @@ int main() {
   CHECK(dom.append_child(*second_root, *second_button).has_value());
   page_body.call<void>("appendChild", dom.node_val(*second_root));
   CHECK(dom.set_event_listener(*second_root, "click",
-                               listening([&](const std::vector<DomNodeId>&, std::optional<std::string>) { ++second_clicks; }))
+                               listening([&](const std::vector<DomNodeId>&, EventData) { ++second_clicks; }))
             .has_value());
   button_val.call<void>("click");
   CHECK(div_clicks == 1 && div_inputs == 0 && second_clicks == 0);
@@ -218,9 +217,9 @@ int main() {
   int item_clicks = 0;
   bool item_had_value = true;
   CHECK(dom.set_event_listener(*list_item, "click",
-                               listening([&](const std::vector<DomNodeId>&, std::optional<std::string> value) {
+                               listening([&](const std::vector<DomNodeId>&, EventData event_data) {
                                  ++item_clicks;
-                                 item_had_value = value.has_value();
+                                 item_had_value = event_data.target_value.has_value();
                                }))
             .has_value());
   dom.node_val(*list_item).call<void>("click");
@@ -236,13 +235,13 @@ int main() {
   int own_clicks = 0;
   int other_clicks = 0;
   CHECK(dom.set_event_listener(*own_root, "click",
-                               listening([&](const std::vector<DomNodeId>&, std::optional<std::string>) {
+                               listening([&](const std::vector<DomNodeId>&, EventData) {
                                  ++own_clicks;
                                }))
             .has_value());
   CHECK(other_dom
             .set_event_listener(*other_root, "click",
-                               listening([&](const std::vector<DomNodeId>&, std::optional<std::string>) {
+                               listening([&](const std::vector<DomNodeId>&, EventData) {
                                   ++other_clicks;
                                 }))
             .has_value());
@@ -262,13 +261,13 @@ int main() {
   std::vector<DomNodeId> outer_saw;
   std::vector<DomNodeId> inner_saw;
   CHECK(dom.set_event_listener(*outer_box, "click",
-                               listening([&](const std::vector<DomNodeId>& lineage, std::optional<std::string>) {
+                               listening([&](const std::vector<DomNodeId>& lineage, EventData) {
                                  outer_saw = lineage;
                                }))
             .has_value());
   CHECK(other_dom
             .set_event_listener(*inner_button, "click",
-                               listening([&](const std::vector<DomNodeId>& lineage, std::optional<std::string>) {
+                               listening([&](const std::vector<DomNodeId>& lineage, EventData) {
                                   inner_saw = lineage;
                                 }))
             .has_value());
@@ -287,7 +286,7 @@ int main() {
   CHECK(dom.set_attribute(*inner, "data-graft-id", "not-a-number").has_value());
   std::vector<DomNodeId> reported;
   CHECK(dom.set_event_listener(*outer, "click",
-                               listening([&](const std::vector<DomNodeId>& lineage, std::optional<std::string>) {
+                               listening([&](const std::vector<DomNodeId>& lineage, EventData) {
                                  reported = lineage;
                                }))
             .has_value());
@@ -305,7 +304,7 @@ int main() {
   std::vector<DomNodeId> told{*menu};
   CHECK(dom.set_event_listener(*menu, "mouseleave",
                                listening([&](const std::vector<DomNodeId>& lineage,
-                                             std::optional<std::string>) { told = lineage; }))
+                                             EventData) { told = lineage; }))
             .has_value());
   dom.node_val(*entry).call<bool>("dispatchEvent",
                                   val::global("Event").new_(std::string{"mouseleave"}));
@@ -318,10 +317,10 @@ int main() {
   page_body.call<void>("appendChild", dom.node_val(*raiser));
   page_body.call<void>("appendChild", dom.node_val(*raised));
   CHECK(dom.set_event_listener(*raised, "ping",
-                               listening([](const std::vector<DomNodeId>&, std::optional<std::string>) {}))
+                               listening([](const std::vector<DomNodeId>&, EventData) {}))
             .has_value());
   CHECK(dom.set_event_listener(*raiser, "click",
-                               [&](const std::vector<DomNodeId>&, std::optional<std::string>) {
+                               [&](const std::vector<DomNodeId>&, EventData) {
                                  dom.node_val(*raised).call<bool>(
                                      "dispatchEvent",
                                      val::global("Event").new_(std::string{"ping"}));

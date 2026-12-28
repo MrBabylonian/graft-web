@@ -249,9 +249,10 @@ class FakeDom final : public Dom {
   // Simulates the browser dom's delivery of a real event that
   // starts at raw_target: every capture listener for event_name on
   // raw_target or one of its ancestors fires, outermost first, and
-  // each is told the stamped nodes from raw_target upwards.
+  // each is told the stamped nodes from raw_target upwards. Each
+  // listener gets its own copy of the event data.
   void fire_browser_event(DomNodeId raw_target, const std::string& event_name,
-                          std::optional<std::string> event_value = std::nullopt) {
+                          EventData event_data = {}) {
     // The browser's common events that stay on their target.
     static const std::set<std::string> NOT_BUBBLING{"focus",      "blur",         "scroll",
                                                     "load",       "error",        "mouseenter",
@@ -268,7 +269,7 @@ class FakeDom final : public Dom {
     }
     for (auto lineage_iterator = lineage.rbegin(); lineage_iterator != lineage.rend();
          ++lineage_iterator) {
-      deliver(*lineage_iterator, stamped, event_name, event_value);
+      deliver(*lineage_iterator, stamped, event_name, event_data);
     }
   }
 
@@ -311,7 +312,7 @@ class FakeDom final : public Dom {
 
  private:
   void deliver(DomNodeId root_id, const std::vector<DomNodeId>& stamped_lineage,
-               const std::string& event_name, std::optional<std::string> event_value) {
+               const std::string& event_name, EventData event_data) {
     const auto root_iterator = nodes_.find(root_id);
     if (root_iterator == nodes_.end()) {
       return;
@@ -322,7 +323,7 @@ class FakeDom final : public Dom {
     }
     // A copy: the listener may replace itself while it runs.
     const DomEventListener listener = listener_iterator->second;
-    const EventOutcome outcome = listener(stamped_lineage, std::move(event_value));
+    const EventOutcome outcome = listener(stamped_lineage, std::move(event_data));
     prevented_defaults_ += outcome.prevents_default ? 1 : 0;
     stopped_propagations_ += outcome.stops_propagation ? 1 : 0;
   }

@@ -456,3 +456,199 @@ TEST(EventDispatch, BrowserClickFiresEachMatchingHandlerOnce) {
   EXPECT_EQ(button_click_count, 1);
   EXPECT_EQ(root_click_count, 0);
 }
+
+TEST(EventDispatch, HandlerSeesKeyboardAndModifierData) {
+  FakeDom fake_dom;
+  const DomNodeId host = *fake_dom.create_element("main", std::nullopt);
+  std::optional<Event> received;
+  Reconciler reconciler{fake_dom};
+  ASSERT_TRUE(reconciler
+                  .mount(element("input")
+                             .event("keydown", [&received](Event& event) { received = event; })
+                             .build(),
+                         host)
+                  .has_value());
+  fake_dom.fire_browser_event(
+      fake_dom.find_node(host)->child_ids.front(), "keydown",
+      EventData{.key = "A", .code = "KeyA", .repeat = true,
+                .ctrl_pressed = true, .shift_pressed = true,
+                .alt_pressed = true, .meta_pressed = true});
+  ASSERT_TRUE(received.has_value());
+  EXPECT_EQ(received->key(), std::optional<std::string>{"A"});
+  EXPECT_EQ(received->code(), std::optional<std::string>{"KeyA"});
+  EXPECT_TRUE(received->is_repeat());
+  EXPECT_TRUE(received->is_ctrl_pressed());
+  EXPECT_TRUE(received->is_shift_pressed());
+  EXPECT_TRUE(received->is_alt_pressed());
+  EXPECT_TRUE(received->is_meta_pressed());
+}
+
+TEST(EventDispatch, HandlerSeesMouseData) {
+  FakeDom fake_dom;
+  const DomNodeId host = *fake_dom.create_element("main", std::nullopt);
+  std::optional<Event> received;
+  Reconciler reconciler{fake_dom};
+  ASSERT_TRUE(reconciler
+                  .mount(element("button")
+                             .event("click", [&received](Event& event) { received = event; })
+                             .build(),
+                         host)
+                  .has_value());
+  fake_dom.fire_browser_event(
+      fake_dom.find_node(host)->child_ids.front(), "click",
+      EventData{.client_x = 12.5, .client_y = 34.5, .page_x = 112.5,
+                .page_y = 134.5, .button = 2, .buttons = 6u});
+  ASSERT_TRUE(received.has_value());
+  EXPECT_EQ(received->client_x(), std::optional<double>{12.5});
+  EXPECT_EQ(received->client_y(), std::optional<double>{34.5});
+  EXPECT_EQ(received->page_x(), std::optional<double>{112.5});
+  EXPECT_EQ(received->page_y(), std::optional<double>{134.5});
+  EXPECT_EQ(received->button(), std::optional<int>{2});
+  EXPECT_EQ(received->buttons(), std::optional<std::uint32_t>{6u});
+  EXPECT_FALSE(received->target_value().has_value());
+  EXPECT_FALSE(received->key().has_value());
+  EXPECT_FALSE(received->code().has_value());
+  EXPECT_FALSE(received->is_repeat());
+  EXPECT_FALSE(received->is_ctrl_pressed());
+  EXPECT_FALSE(received->is_shift_pressed());
+  EXPECT_FALSE(received->is_alt_pressed());
+  EXPECT_FALSE(received->is_meta_pressed());
+  EXPECT_FALSE(received->checked().has_value());
+  EXPECT_FALSE(received->selected().has_value());
+  EXPECT_FALSE(received->selected_index().has_value());
+  EXPECT_TRUE(received->files().empty());
+}
+
+TEST(EventDispatch, HandlerSeesFormStateData) {
+  FakeDom fake_dom;
+  const DomNodeId host = *fake_dom.create_element("main", std::nullopt);
+  std::optional<Event> received;
+  Reconciler reconciler{fake_dom};
+  ASSERT_TRUE(reconciler
+                  .mount(element("select")
+                             .event("change", [&received](Event& event) { received = event; })
+                             .build(),
+                         host)
+                  .has_value());
+  fake_dom.fire_browser_event(
+      fake_dom.find_node(host)->child_ids.front(), "change",
+      EventData{.target_value = "beta", .checked = true, .selected = true,
+                .selected_index = 1, .files = {"a.txt", "b.txt"}});
+  ASSERT_TRUE(received.has_value());
+  EXPECT_EQ(received->target_value(), std::optional<std::string>{"beta"});
+  EXPECT_EQ(received->checked(), std::optional<bool>{true});
+  EXPECT_EQ(received->selected(), std::optional<bool>{true});
+  EXPECT_EQ(received->selected_index(), std::optional<int>{1});
+  EXPECT_EQ(received->files(), (std::vector<std::string>{"a.txt", "b.txt"}));
+  EXPECT_FALSE(received->key().has_value());
+  EXPECT_FALSE(received->code().has_value());
+  EXPECT_FALSE(received->is_repeat());
+  EXPECT_FALSE(received->is_ctrl_pressed());
+  EXPECT_FALSE(received->is_shift_pressed());
+  EXPECT_FALSE(received->is_alt_pressed());
+  EXPECT_FALSE(received->is_meta_pressed());
+  EXPECT_FALSE(received->client_x().has_value());
+  EXPECT_FALSE(received->client_y().has_value());
+  EXPECT_FALSE(received->page_x().has_value());
+  EXPECT_FALSE(received->page_y().has_value());
+  EXPECT_FALSE(received->button().has_value());
+  EXPECT_FALSE(received->buttons().has_value());
+}
+
+TEST(EventDispatch, MultipleHandlersSeeSameEventData) {
+  FakeDom fake_dom;
+  const DomNodeId host = *fake_dom.create_element("main", std::nullopt);
+  std::optional<std::string> first_key;
+  std::optional<bool> first_checked;
+  std::optional<std::string> second_key;
+  std::optional<bool> second_checked;
+  bool second_prevented{false};
+  Reconciler reconciler{fake_dom};
+  ASSERT_TRUE(reconciler
+                  .mount(element("button")
+                             .event("click",
+                                    [&first_key, &first_checked](Event& event) {
+                                      first_key = event.key();
+                                      first_checked = event.checked();
+                                    })
+                             .event("click",
+                                    [&second_key, &second_checked,
+                                     &second_prevented](Event& event) {
+                                      second_key = event.key();
+                                      second_checked = event.checked();
+                                      event.prevent_default();
+                                      second_prevented = event.is_default_prevented();
+                                    })
+                             .child(text_node("go"))
+                             .build(),
+                         host)
+                  .has_value());
+
+  fake_dom.fire_browser_event(fake_dom.find_node(host)->child_ids.front(), "click",
+                              EventData{.key = "Enter", .checked = true});
+
+  EXPECT_EQ(first_key, std::optional<std::string>{"Enter"});
+  EXPECT_EQ(second_key, first_key);
+  EXPECT_EQ(first_checked, std::optional<bool>{true});
+  EXPECT_EQ(second_checked, first_checked);
+  EXPECT_TRUE(second_prevented);
+  EXPECT_EQ(fake_dom.prevented_defaults(), 1);
+}
+
+TEST(EventDispatch, DirectDispatchCarriesEventData) {
+  FakeDom fake_dom;
+  const DomNodeId host = *fake_dom.create_element("main", std::nullopt);
+  std::optional<Event> received;
+  Reconciler reconciler{fake_dom};
+  auto mount_result = reconciler
+                          .mount(element("input")
+                                     .event("keydown", [&received](Event& event) {
+                                       received = event;
+                                     })
+                                     .build(),
+                                 host);
+  ASSERT_TRUE(mount_result.has_value());
+
+  reconciler.dispatch_event("keydown", *mount_result,
+                            Event{EventData{.key = "Q", .shift_pressed = true}});
+
+  ASSERT_TRUE(received.has_value());
+  EXPECT_EQ(received->key(), std::optional<std::string>{"Q"});
+  EXPECT_TRUE(received->is_shift_pressed());
+  EXPECT_FALSE(received->is_ctrl_pressed());
+}
+
+TEST(EventDispatch, AbsentEventDataLeavesOptionalFieldsEmpty) {
+  FakeDom fake_dom;
+  const DomNodeId host = *fake_dom.create_element("main", std::nullopt);
+  std::optional<Event> received;
+  Reconciler reconciler{fake_dom};
+  ASSERT_TRUE(reconciler
+                  .mount(element("button")
+                             .event("click", [&received](Event& event) { received = event; })
+                             .build(),
+                         host)
+                  .has_value());
+
+  fake_dom.fire_browser_event(fake_dom.find_node(host)->child_ids.front(), "click");
+
+  ASSERT_TRUE(received.has_value());
+  EXPECT_FALSE(received->target_value().has_value());
+  EXPECT_FALSE(received->key().has_value());
+  EXPECT_FALSE(received->code().has_value());
+  EXPECT_FALSE(received->is_repeat());
+  EXPECT_FALSE(received->is_ctrl_pressed());
+  EXPECT_FALSE(received->is_shift_pressed());
+  EXPECT_FALSE(received->is_alt_pressed());
+  EXPECT_FALSE(received->is_meta_pressed());
+  EXPECT_FALSE(received->client_x().has_value());
+  EXPECT_FALSE(received->client_y().has_value());
+  EXPECT_FALSE(received->page_x().has_value());
+  EXPECT_FALSE(received->page_y().has_value());
+  EXPECT_FALSE(received->button().has_value());
+  EXPECT_FALSE(received->buttons().has_value());
+  EXPECT_FALSE(received->checked().has_value());
+  EXPECT_FALSE(received->selected().has_value());
+  EXPECT_FALSE(received->selected_index().has_value());
+  EXPECT_TRUE(received->files().empty());
+}

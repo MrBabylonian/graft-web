@@ -328,12 +328,12 @@ std::expected<void, DomError> BrowserDom::set_event_listener(DomNodeId node_id,
     }
     // Only a text value counts: a list item's `value`, for one, is a
     // number.
-    std::optional<std::string> value;
+    EventData event_data;
     const val value_property = event["target"]["value"];
     if (value_property.typeOf().as<std::string>() == "string") {
-      value = value_property.as<std::string>();
+      event_data.target_value = value_property.as<std::string>();
     }
-    const EventOutcome outcome = listener(stamped_lineage, std::move(value));
+    const EventOutcome outcome = listener(stamped_lineage, std::move(event_data));
     if (outcome.prevents_default) {
       event.call<void>("preventDefault");
     }
