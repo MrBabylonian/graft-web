@@ -24,14 +24,24 @@ concept ValidKeyValue =
     ((std::integral<KeyValue> || std::floating_point<KeyValue>) &&
      !std::same_as<std::decay_t<KeyValue>, bool>);
 
+namespace detail {
+
+// Text form of a scalar attribute or key value.
+template <typename Value>
+std::string to_text(const Value& value) {
+  if constexpr (std::integral<Value> || std::floating_point<Value>) {
+    return std::to_string(value);
+  } else {
+    return std::string{value};
+  }
+}
+
+}  // namespace detail
+
 // The one conversion element and component keys both use.
 template <ValidKeyValue KeyValue>
-std::string normalize_key(KeyValue key) {
-  if constexpr (std::integral<KeyValue> || std::floating_point<KeyValue>) {
-    return std::to_string(key);
-  } else {
-    return std::string{key};
-  }
+std::string normalize_key(const KeyValue& key) {
+  return detail::to_text(key);
 }
 
 class ComponentBase;

@@ -38,7 +38,9 @@ int main() {
   if (!body.has_value()) {
     return 1;
   }
-  dom.append_child(*body, *host);
+  if (!dom.append_child(*body, *host).has_value()) {
+    return 1;
+  }
 
   static auto render_root = RenderRoot::create(
       dom,

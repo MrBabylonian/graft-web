@@ -273,9 +273,11 @@ std::expected<std::string, TranspileError> MarkupParser::parse_component(
     if (parsed.name == "children") {
       has_children_attribute = true;
       children_attribute_start = parsed.attribute_start;
-      if (!parsed.has_value || !parsed.value.is_expression) {
-        return make_error(TranspileErrorKind::UnsupportedAttribute, parsed.attribute_start,
-                          "children requires an expression value");
+      if (auto check = require_expression_attribute(
+              parsed, TranspileErrorKind::UnsupportedAttribute,
+              "children requires an expression value");
+          !check.has_value()) {
+        return std::unexpected<TranspileError>{check.error()};
       }
     }
     if (parsed.name.starts_with("on:")) {
@@ -288,9 +290,10 @@ std::expected<std::string, TranspileError> MarkupParser::parse_component(
     }
     seen_names.push_back(parsed.name);
     if (parsed.name == "key") {
-      if (!parsed.has_value || !parsed.value.is_expression) {
-        return make_error(TranspileErrorKind::UnexpectedToken, parsed.attribute_start,
-                          "expected an expression value");
+      if (auto check = require_expression_attribute(
+              parsed, TranspileErrorKind::UnexpectedToken, "expected an expression value");
+          !check.has_value()) {
+        return std::unexpected<TranspileError>{check.error()};
       }
       key_expression = parsed.value.expression;
       continue;
@@ -387,9 +390,10 @@ std::expected<std::string, TranspileError> MarkupParser::parse_provide(
       return make_error(TranspileErrorKind::UnsupportedAttribute, parsed.attribute_start,
                         "Provide accepts only a value attribute");
     }
-    if (!parsed.has_value || !parsed.value.is_expression) {
-      return make_error(TranspileErrorKind::UnexpectedToken, parsed.attribute_start,
-                        "value requires an expression");
+    if (auto check = require_expression_attribute(
+            parsed, TranspileErrorKind::UnexpectedToken, "value requires an expression");
+        !check.has_value()) {
+      return std::unexpected<TranspileError>{check.error()};
     }
     value_expression = parsed.value.expression;
     has_value_attribute = true;
@@ -490,20 +494,27 @@ std::expected<MarkupParser::AttributeList, TranspileError> MarkupParser::parse_a
   }
 }
 
+std::expected<void, TranspileError> MarkupParser::require_expression_attribute(
+    const ParsedAttribute& parsed, TranspileErrorKind kind, std::string message) const {
+  if (!parsed.has_value || !parsed.value.is_expression) {
+    return make_error(kind, parsed.attribute_start, std::move(message));
+  }
+  return {};
+}
+
 std::expected<std::string, TranspileError> MarkupParser::emit_dom_attribute(
     const ParsedAttribute& parsed) const {
-  if (!parsed.has_value) {
-    if (parsed.name == "key" || parsed.name.starts_with("on:")) {
-      return make_error(TranspileErrorKind::UnexpectedToken, parsed.attribute_start,
-                        "expected an expression value");
+  if (parsed.name == "key" || parsed.name.starts_with("on:")) {
+    if (auto check = require_expression_attribute(
+            parsed, TranspileErrorKind::UnexpectedToken, "expected an expression value");
+        !check.has_value()) {
+      return std::unexpected<TranspileError>{check.error()};
     }
+  }
+  if (!parsed.has_value) {
     return ".boolean_attribute(" + quoted(parsed.name) + ", true)";
   }
   if (!parsed.value.is_expression) {
-    if (parsed.name == "key" || parsed.name.starts_with("on:")) {
-      return make_error(TranspileErrorKind::UnexpectedToken, parsed.attribute_start,
-                        "expected an expression value");
-    }
     return ".attribute(" + quoted(parsed.name) + ", \"" +
            escape_raw_control_characters(parsed.value.string_value) + "\")";
   }

@@ -52,6 +52,8 @@ class MarkupParser {
       std::string_view foreign_namespace, std::size_t depth, std::size_t element_start) const;
   [[nodiscard]] std::expected<AttributeList, TranspileError> parse_attribute_list(
       std::size_t element_start) const;
+  [[nodiscard]] std::expected<void, TranspileError> require_expression_attribute(
+      const ParsedAttribute& parsed, TranspileErrorKind kind, std::string message) const;
   [[nodiscard]] std::expected<std::string, TranspileError> emit_dom_attribute(
       const ParsedAttribute& parsed) const;
   [[nodiscard]] std::expected<std::vector<std::string>, TranspileError> parse_children_if_open(
