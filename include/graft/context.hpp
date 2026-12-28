@@ -13,42 +13,25 @@
 
 namespace graft {
 
-namespace detail {
-
-// The value from the first entry whose type matches ContextValue,
-// or nothing when the entries hold none.
-template <typename ContextValue>
-std::optional<ContextValue> find_in_context_entries(const std::vector<ContextEntry>& entries) {
-  for (const ContextEntry& entry : entries) {
-    if (entry.value_type == typeid(ContextValue) && entry.value_storage != nullptr) {
-      return *static_cast<const ContextValue*>(entry.value_storage.get());
-    }
-  }
-  return std::nullopt;
-}
-
-}  // namespace detail
-
 // Searches the inherited context entries and the parent chain upward,
 // nearest first: the scope's inherited entries, then each ancestor's
 // provided values followed by that ancestor's inherited entries.
 // Returns the first provider's current value for ContextValue.
 template <typename ContextValue>
 std::optional<ContextValue> find_context_value(const ComponentScope& scope) {
-  if (auto inherited_value =
-          detail::find_in_context_entries<ContextValue>(scope.inherited_context());
-      inherited_value.has_value()) {
-    return inherited_value;
+  const std::type_index value_type = typeid(ContextValue);
+  if (const void* value = find_context_entry_value(scope.inherited_context(), value_type);
+      value != nullptr) {
+    return *static_cast<const ContextValue*>(value);
   }
   for (const ComponentScope* current = scope.parent(); current != nullptr;
        current = current->parent()) {
-    if (const void* value = current->provided(typeid(ContextValue)); value != nullptr) {
+    if (const void* value = current->provided(value_type); value != nullptr) {
       return *static_cast<const ContextValue*>(value);
     }
-    if (auto inherited_value =
-            detail::find_in_context_entries<ContextValue>(current->inherited_context());
-        inherited_value.has_value()) {
-      return inherited_value;
+    if (const void* value = find_context_entry_value(current->inherited_context(), value_type);
+        value != nullptr) {
+      return *static_cast<const ContextValue*>(value);
     }
   }
   return std::nullopt;

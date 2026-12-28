@@ -369,21 +369,24 @@ TEST(Reconciler, EnclosingProvideValueNearerThanParentComponentProvider) {
 TEST(Reconciler, ProvideValueChangeReachesMountedConsumer) {
   std::optional<int> seen;
   auto tree = [&seen](int value) {
-    return provide_value<int>(value, {component_of([&seen] {
-      seen = use_context<int>();
-      return text_node(std::to_string(seen.value_or(-1)));
-    })});
+    return provide_value<int>(
+        value, {element("span")
+                    .child(component_of([&seen] {
+                      seen = use_context<int>();
+                      return text_node(std::to_string(seen.value_or(-1)));
+                    }))
+                    .build()});
   };
   Mounted mounted{tree(1)};
   ASSERT_TRUE(mounted.mount_result.has_value());
   ASSERT_TRUE(seen.has_value());
   EXPECT_EQ(*seen, 1);
-  EXPECT_EQ(mounted.html(), "<main>'1'</main>");
+  EXPECT_EQ(mounted.html(), "<main><span>'1'</span></main>");
   seen.reset();
   ASSERT_TRUE(mounted.reconciler.update(tree(2)).has_value());
   ASSERT_TRUE(seen.has_value());
   EXPECT_EQ(*seen, 2);
-  EXPECT_EQ(mounted.html(), "<main>'2'</main>");
+  EXPECT_EQ(mounted.html(), "<main><span>'2'</span></main>");
 }
 
 TEST(Reconciler, RemovingTreeRunsNestedEffectCleanups) {

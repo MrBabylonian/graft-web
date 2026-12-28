@@ -130,31 +130,39 @@ std::optional<DomNodeId> binding_root_above(const RealizedNode& realized) {
   return std::nullopt;
 }
 
-ComponentScope* enclosing_scope(const RealizedNode& realized) {
-  for (const RealizedNode* ancestor = realized.parent; ancestor != nullptr;
-       ancestor = ancestor->parent) {
-    if (ancestor->component_scope) {
-      return ancestor->component_scope.get();
-    }
-  }
-  return nullptr;
-}
+namespace {
 
-std::vector<ContextEntry> enclosing_context(const RealizedNode& realized) {
-  std::vector<ContextEntry> entries;
+struct EnclosingScopeContext {
+  ComponentScope* enclosing_scope{nullptr};
+  std::vector<ContextEntry> inherited_context;
+};
+
+EnclosingScopeContext find_enclosing_scope_context(const RealizedNode& realized) {
+  EnclosingScopeContext result;
   for (const RealizedNode* ancestor = realized.parent; ancestor != nullptr;
        ancestor = ancestor->parent) {
     if (ancestor->component_scope != nullptr) {
+      result.enclosing_scope = ancestor->component_scope.get();
       break;
     }
     if (ancestor->kind != RealizedKind::Context) {
       continue;
     }
     if (const auto* context_node = std::get_if<ContextNode>(&ancestor->node_copy)) {
-      entries.push_back(ContextEntry{context_node->value_type, context_node->value_storage});
+      result.inherited_context.push_back(make_context_entry(*context_node));
     }
   }
-  return entries;
+  return result;
+}
+
+}  // namespace
+
+ComponentScope* enclosing_scope(const RealizedNode& realized) {
+  return find_enclosing_scope_context(realized).enclosing_scope;
+}
+
+std::vector<ContextEntry> enclosing_context(const RealizedNode& realized) {
+  return find_enclosing_scope_context(realized).inherited_context;
 }
 
 std::optional<std::string> inherited_namespace(const RealizedNode& realized) {

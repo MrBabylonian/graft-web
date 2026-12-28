@@ -102,8 +102,7 @@ class ServerWriter {
     } else if (const auto* fragment_node = std::get_if<FragmentNode>(&node)) {
       write_children(fragment_node->children, enclosing_scope);
     } else if (const auto* context_node = std::get_if<ContextNode>(&node)) {
-      context_stack_.push_back(
-          ContextEntry{context_node->value_type, context_node->value_storage});
+      context_stack_.push_back(make_context_entry(*context_node));
       write_children(context_node->children, enclosing_scope);
       context_stack_.pop_back();
     } else if (const auto* component_node = std::get_if<ComponentNode>(&node)) {
@@ -124,8 +123,10 @@ class ServerWriter {
   void write_component(const ComponentNode& component_node, ComponentScope* enclosing_scope) {
     ComponentScope scope{component_node.construct_component(), {}};
     scope.set_parent(enclosing_scope);
-    scope.set_inherited_context(
-        std::vector<ContextEntry>(context_stack_.rbegin(), context_stack_.rend()));
+    if (!context_stack_.empty()) {
+      scope.set_inherited_context(
+          std::vector<ContextEntry>(context_stack_.rbegin(), context_stack_.rend()));
+    }
     const Node rendered = scope.render_without_effects();
     if (scope.pending_work().has_value() && !scope.pending_work()->is_complete()) {
       if (!pending_work_flags_.empty() && pending_work_flags_.back() != nullptr) {
@@ -135,6 +136,10 @@ class ServerWriter {
             "render_to_string: a component suspended where no Suspense boundary can show a "
             "fallback, and was left empty");
       }
+    }
+    if (context_stack_.empty()) {
+      write_node(rendered, &scope);
+      return;
     }
     // Context entries enclosing this component stay on its scope; its
     // rendered children inherit only context nodes inside its own output

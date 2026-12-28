@@ -525,10 +525,6 @@ std::expected<void, DomError> Reconciler::realize_node(Node node, RealizedNode& 
     realized.component_scope = std::make_unique<ComponentScope>(
         component_node->construct_component(),
         [this](ComponentScope& scope) -> std::expected<Node, DomError> {
-          if (const RealizedNode* current_position = scope.realized();
-              current_position != nullptr) {
-            scope.set_inherited_context(enclosing_context(*current_position));
-          }
           auto render_result = rerender_component(scope);
           if (!render_result.has_value()) {
             return std::unexpected{render_result.error()};
@@ -560,7 +556,6 @@ std::expected<void, DomError> Reconciler::realize_node(Node node, RealizedNode& 
     realized.component_scope->set_realized(&realized);
     realized.component_scope->set_parent(enclosing_scope(realized));
     realized.component_scope->set_dom(&dom_);
-    realized.component_scope->set_inherited_context(enclosing_context(realized));
     auto render_result = rerender_component(*realized.component_scope);
     if (!render_result.has_value()) {
       return std::unexpected{render_result.error()};
@@ -736,7 +731,6 @@ std::expected<void, DomError> Reconciler::patch_node(const Node& next_node, Real
       return replace_node(next_node, realized);
     }
     realized.component_scope->replace_component(std::move(component));
-    realized.component_scope->set_inherited_context(enclosing_context(realized));
     auto render_result = rerender_component(*realized.component_scope);
     if (!render_result.has_value()) {
       return std::unexpected{render_result.error()};
@@ -997,6 +991,9 @@ std::expected<void, DomError> Reconciler::reconcile_keyed_children(
 }
 
 std::expected<Reconciler::ComponentRender, DomError> Reconciler::rerender_component(ComponentScope& scope) {
+  if (const RealizedNode* current_position = scope.realized(); current_position != nullptr) {
+    scope.set_inherited_context(enclosing_context(*current_position));
+  }
   const bool was_suspended = scope.pending_work().has_value();
   auto render_result = scope.render_pass();
   if (!render_result.has_value()) {
