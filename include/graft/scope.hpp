@@ -22,6 +22,7 @@
 
 namespace graft {
 
+class Dom;
 class EffectEntry;
 struct RealizedNode;
 
@@ -69,6 +70,11 @@ class ComponentScope {
   // intentionally opaque here; realized_tree.hpp defines it.
   [[nodiscard]] graft::RealizedNode* realized() const noexcept { return realized_; }
   void set_realized(graft::RealizedNode* realized) noexcept { realized_ = realized; }
+
+  // The Dom this component is mounted against, or null when
+  // server-rendered. The runtime sets it before the first render.
+  [[nodiscard]] Dom* dom() const noexcept { return dom_; }
+  void set_dom(Dom* dom) noexcept { dom_ = dom; }
 
   // Allocates hook storage the first time a hook at this index
   // runs, then returns it. The construct callable is invoked to
@@ -203,6 +209,7 @@ class ComponentScope {
   std::size_t next_hook_index_{0};
   std::size_t scope_id_{next_scope_id_.fetch_add(1)};
   ComponentScope* parent_{nullptr};
+  Dom* dom_{nullptr};
   std::optional<PendingWork> pending_work_;
   std::set<std::size_t> listened_pending_work_;
   graft::RealizedNode* realized_{nullptr};

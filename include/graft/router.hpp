@@ -1,5 +1,6 @@
 #pragma once
 
+#include <concepts>
 #include <cstddef>
 #include <expected>
 #include <functional>
@@ -17,6 +18,8 @@
 #include "graft/builder.hpp"
 #include "graft/dom.hpp"
 #include "graft/event.hpp"
+#include "graft/scope.hpp"
+#include "graft/state.hpp"
 
 namespace graft {
 
@@ -351,6 +354,46 @@ inline std::string compose_path_with_query(std::string_view path,
   return composed;
 }
 
+// Removes a location listener when it goes out of scope; move-only
+// so two owners can never release the same subscription.
+class LocationSubscription {
+ public:
+  LocationSubscription() = default;
+
+  LocationSubscription(Dom& dom, LocationListenerId listener_id) noexcept
+      : dom_{&dom}, listener_id_{listener_id} {}
+
+  ~LocationSubscription() { reset(); }
+
+  LocationSubscription(const LocationSubscription&) = delete;
+  LocationSubscription& operator=(const LocationSubscription&) = delete;
+
+  LocationSubscription(LocationSubscription&& other) noexcept
+      : dom_{std::exchange(other.dom_, nullptr)},
+        listener_id_{std::exchange(other.listener_id_, 0)} {}
+
+  LocationSubscription& operator=(LocationSubscription&& other) noexcept {
+    if (this != &other) {
+      reset();
+      dom_ = std::exchange(other.dom_, nullptr);
+      listener_id_ = std::exchange(other.listener_id_, 0);
+    }
+    return *this;
+  }
+
+  void reset() noexcept {
+    if (dom_ != nullptr) {
+      dom_->remove_location_listener(listener_id_);
+      dom_ = nullptr;
+      listener_id_ = 0;
+    }
+  }
+
+ private:
+  Dom* dom_{nullptr};
+  LocationListenerId listener_id_{0};
+};
+
 // A navigable history surface built on the abstract Dom. One
 // instance is shared by the router and every Link; the browser
 // implementation delegates to the browser History API.
@@ -360,9 +403,21 @@ class UrlHistory {
 
   [[nodiscard]] Dom& dom() const noexcept { return *dom_; }
 
-  void push(std::string_view path_and_query) const { dom_->push_history(path_and_query); }
+  std::expected<void, DomError> push(std::string_view path_and_query) const {
+    if (auto result = dom_->push_history(path_and_query); !result.has_value()) {
+      return result;
+    }
+    dom_->notify_location_changed();
+    return {};
+  }
 
-  void replace(std::string_view path_and_query) const { dom_->replace_history(path_and_query); }
+  std::expected<void, DomError> replace(std::string_view path_and_query) const {
+    if (auto result = dom_->replace_history(path_and_query); !result.has_value()) {
+      return result;
+    }
+    dom_->notify_location_changed();
+    return {};
+  }
 
   void back() const { dom_->go_history(-1); }
 
@@ -376,13 +431,13 @@ class UrlHistory {
   }
 
   template <RouteContract Routes>
-  void push_route(const Routes& route) const {
-    dom_->push_history(Routes::path_of(route));
+  std::expected<void, DomError> push_route(const Routes& route) const {
+    return push(Routes::path_of(route));
   }
 
   template <RouteContract Routes>
-  void replace_route(const Routes& route) const {
-    dom_->replace_history(Routes::path_of(route));
+  std::expected<void, DomError> replace_route(const Routes& route) const {
+    return replace(Routes::path_of(route));
   }
 
  private:
@@ -390,34 +445,109 @@ class UrlHistory {
 };
 
 // Navigates to routes of one type. use_navigate hands one of these
-// out; call it with a route.
+// out; call it with a route. A default-constructed navigator has no
+// Dom and treats navigation as a successful no-op.
 template <RouteContract Routes>
 class RouteHistory {
  public:
-  explicit RouteHistory(const UrlHistory& history) : history_(&history) {}
+  RouteHistory() = default;
 
-  void operator()(const Routes& route) const { history_->push_route(route); }
+  explicit RouteHistory(const UrlHistory& history) : dom_{&history.dom()} {}
+
+  explicit RouteHistory(Dom* dom) : dom_{dom} {}
+
+  std::expected<void, DomError> operator()(const Routes& route) const {
+    if (dom_ == nullptr) {
+      return {};
+    }
+    return UrlHistory{*dom_}.push_route(route);
+  }
 
  private:
-  const UrlHistory* history_;
+  Dom* dom_{nullptr};
 };
 
-// An anchor rendering its route's path as href. Every click
-// navigates through the history API and suppresses the browser's
-// own navigation, so the wasm app never reloads. The event layer
-// does not expose modifier or button state yet, so ctrl/shift
-// clicks cannot keep the browser's new-tab behavior.
+// Reads the route of the current location and subscribes the
+// component to location changes, re-rendering it through the
+// component's own trigger. Falls back to Routes::fallback() when
+// there is no Dom, the location cannot be read or nothing matches.
+// Consumes one hook slot.
+template <RouteContract Routes>
+Routes use_route() {
+  ComponentScope& scope = current_scope();
+  const std::size_t hook_index = scope.next_hook_index();
+  Dom* const dom = scope.dom();
+  scope.use_hook<LocationSubscription>(hook_index, [dom, &scope] {
+    if (dom == nullptr) {
+      return LocationSubscription{};
+    }
+    const LocationListenerId listener_id = dom->add_location_listener(scope.rerender_trigger());
+    return LocationSubscription{*dom, listener_id};
+  });
+  if (dom == nullptr) {
+    return Routes::fallback();
+  }
+  const std::expected<std::string, DomError> current_url = dom->current_url();
+  if (!current_url.has_value()) {
+    return Routes::fallback();
+  }
+  std::expected<Routes, RouteError> route = match_route<Routes>(*current_url);
+  if (!route.has_value()) {
+    return Routes::fallback();
+  }
+  return *route;
+}
+
+// Returns a navigator bound to the scope's Dom. With no Dom (server
+// rendering) the returned navigator treats navigation as a no-op.
+// Consumes one hook slot.
+template <RouteContract Routes>
+RouteHistory<Routes> use_navigate() {
+  ComponentScope& scope = current_scope();
+  scope.advance_hook_index();
+  return RouteHistory<Routes>{scope.dom()};
+}
+
+namespace detail {
+
+template <typename Navigate, typename Routes>
+  requires RouteContract<Routes> &&
+           requires(const Navigate& navigate, const Routes& route) {
+             { navigate(route) } -> std::same_as<std::expected<void, DomError>>;
+           }
+Node make_link(Navigate navigate, const Routes& route, std::vector<Node> children) {
+  ElementBuilder builder = element("a");
+  builder.attribute("href", Routes::path_of(route));
+  builder.event("click", [navigate = std::move(navigate), route](Event& event) {
+    event.prevent_default();
+    (void)navigate(route);
+  });
+  for (Node& child : children) {
+    builder.child(std::move(child));
+  }
+  return std::move(builder).build();
+}
+
+}  // namespace detail
+
+// An anchor rendering its route's path as href and its children in
+// order. Every click navigates through the supplied history or
+// navigator and suppresses the browser's own navigation, so the wasm
+// app never reloads. The event layer does not expose modifier or
+// button state yet, so ctrl/shift clicks cannot keep the browser's
+// new-tab behavior.
 template <RouteContract Routes>
 Node link(const UrlHistory& history, const Routes& route, std::vector<Node> children) {
-  const std::string href = Routes::path_of(route);
-  return element("a")
-      .attribute("href", href)
-      .event("click", [history, route](Event& event) {
-        event.prevent_default();
-        history.push_route(route);
-      })
-      .child(text_node(""))
-      .build();
+  return detail::make_link(
+      [history](const Routes& destination) { return history.push_route(destination); }, route,
+      std::move(children));
+}
+
+template <RouteContract Routes>
+Node link(const RouteHistory<Routes>& navigate, const Routes& route, std::vector<Node> children) {
+  return detail::make_link(
+      [navigate](const Routes& destination) { return navigate(destination); }, route,
+      std::move(children));
 }
 
 }  // namespace graft

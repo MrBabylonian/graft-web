@@ -304,7 +304,18 @@ class FakeDom final : public Dom {
     return location_listeners_.size();
   }
 
+  // Makes the next push_history or replace_history call fail with
+  // the given error, leaving the history unchanged.
+  void fail_next_history_operation(DomError error) {
+    next_history_error_ = std::move(error);
+  }
+
   std::expected<void, DomError> push_history(std::string_view url) override {
+    if (next_history_error_.has_value()) {
+      std::unexpected<DomError> error{std::move(*next_history_error_)};
+      next_history_error_.reset();
+      return error;
+    }
     if (!history_stack_.empty()) {
       history_stack_.erase(history_stack_.begin() + static_cast<std::ptrdiff_t>(current_index_) + 1,
                            history_stack_.end());
@@ -315,6 +326,11 @@ class FakeDom final : public Dom {
   }
 
   std::expected<void, DomError> replace_history(std::string_view url) override {
+    if (next_history_error_.has_value()) {
+      std::unexpected<DomError> error{std::move(*next_history_error_)};
+      next_history_error_.reset();
+      return error;
+    }
     if (current_index_ < history_stack_.size()) {
       history_stack_[current_index_] = std::string{url};
     }
@@ -382,6 +398,7 @@ class FakeDom final : public Dom {
   std::map<DomNodeId, FakeNode> nodes_;
   std::map<LocationListenerId, LocationListener> location_listeners_;
   LocationListenerId next_location_listener_id_{1};
+  std::optional<DomError> next_history_error_;
   mutable std::set<DomNodeId> stamped_nodes_;
   mutable std::vector<std::string> rejected_calls_;
   std::vector<DomNodeId> placements_;
