@@ -104,6 +104,29 @@ if(GRAFT_ENABLE_EMBIND)
       COMMENT "Transpiling examples/counter/counter.cpp")
     graft_add_browser_module(counter_example "${counter_generated_source}" examples/counter/main.cpp)
 
+    # The component tags example: two sibling component tags, each
+    # with its own hook state. Its component source uses @markup{}, so
+    # the transpiler rewrites a copy into the build directory before
+    # compilation.
+    set(component_tags_generated_source "${CMAKE_CURRENT_BINARY_DIR}/component_tags_gen.cpp")
+    if(CMAKE_CROSSCOMPILING)
+      set(component_tags_transpile_command
+        node "${CMAKE_CURRENT_BINARY_DIR}/graft-transpile.js"
+        "${CMAKE_CURRENT_SOURCE_DIR}/examples/component_tags/components.cpp"
+        "${component_tags_generated_source}")
+    else()
+      set(component_tags_transpile_command
+        graft-transpile
+        "${CMAKE_CURRENT_SOURCE_DIR}/examples/component_tags/components.cpp"
+        "${component_tags_generated_source}")
+    endif()
+    add_custom_command(
+      OUTPUT "${component_tags_generated_source}"
+      COMMAND ${component_tags_transpile_command}
+      DEPENDS graft-transpile "${CMAKE_CURRENT_SOURCE_DIR}/examples/component_tags/components.cpp"
+      COMMENT "Transpiling examples/component_tags/components.cpp")
+    graft_add_browser_module(component_tags_example "${component_tags_generated_source}" examples/component_tags/main.cpp)
+
     # The hydration example: server-renders in wasm, lets the browser
     # parse the markup, then hydrates it.
     graft_add_browser_module(hydration_example examples/hydration/main.cpp)
