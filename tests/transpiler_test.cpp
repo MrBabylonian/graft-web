@@ -54,8 +54,9 @@ TEST(Transpiler, AppliesSvgNamespaceThroughComponentChild) {
   ASSERT_TRUE(result.has_value()) << result.error().message();
   EXPECT_EQ(result.value(),
             "graft::element(\"svg\", \"http://www.w3.org/2000/svg\")"
-            ".child(Wrapper(WrapperProps{.children = std::vector<graft::Node>"
-            "{graft::element(\"path\", \"http://www.w3.org/2000/svg\").build()}})).build()");
+            ".child(graft::component<WrapperProps>(&Wrapper, WrapperProps{.children = "
+            "std::vector<graft::Node>{graft::element(\"path\", \"http://www.w3.org/2000/svg\")"
+            ".build()}})).build()");
 }
 
 TEST(Transpiler, AppliesMathmlNamespaceToTheWholeMathTree) {
@@ -76,8 +77,9 @@ TEST(Transpiler, AppliesMathmlNamespaceThroughComponentChild) {
   const std::string mathml = "\"http://www.w3.org/1998/Math/MathML\"";
   EXPECT_EQ(result.value(),
             "graft::element(\"math\", " + mathml +
-                ").child(Wrapper(WrapperProps{.children = std::vector<graft::Node>"
-                "{graft::element(\"mi\", " + mathml + ").build()}})).build()");
+                ").child(graft::component<WrapperProps>(&Wrapper, WrapperProps{.children = "
+                "std::vector<graft::Node>{graft::element(\"mi\", " + mathml +
+                ").build()}})).build()");
 }
 
 TEST(Transpiler, ForeignObjectContentIsHtmlAgain) {
@@ -331,7 +333,8 @@ TEST(Transpiler, EmitsComponentWithMixedAttributes) {
   const auto result = transpiler.transpile("@markup{<Counter count={number} label=\"Hi\" active />}");
   ASSERT_TRUE(result.has_value()) << result.error().message();
   EXPECT_EQ(result.value(),
-            "Counter(CounterProps{.count = number, .label = std::string{\"Hi\"}, .active = true})");
+            "graft::component<CounterProps>(&Counter, CounterProps{.count = number, "
+            ".label = std::string{\"Hi\"}, .active = true})");
 }
 
 TEST(Transpiler, EmitsComponentChildrenLast) {
@@ -339,15 +342,16 @@ TEST(Transpiler, EmitsComponentChildrenLast) {
   const auto result = transpiler.transpile("@markup{<Counter count={number}>child text</Counter>}");
   ASSERT_TRUE(result.has_value()) << result.error().message();
   EXPECT_EQ(result.value(),
-            "Counter(CounterProps{.count = number, .children = std::vector<graft::Node>"
-            "{graft::text_node(\"child text\")}})");
+            "graft::component<CounterProps>(&Counter, CounterProps{.count = number, "
+            ".children = std::vector<graft::Node>{graft::text_node(\"child text\")}})");
 }
 
 TEST(Transpiler, EmitsChildrenAttributeLast) {
   const Transpiler transpiler;
   const auto result = transpiler.transpile("@markup{<Counter children={nodes} count={n} />}");
   ASSERT_TRUE(result.has_value()) << result.error().message();
-  EXPECT_EQ(result.value(), "Counter(CounterProps{.count = n, .children = nodes})");
+  EXPECT_EQ(result.value(),
+            "graft::component<CounterProps>(&Counter, CounterProps{.count = n, .children = nodes})");
 }
 
 TEST(Transpiler, DoesNotTreatDigitSeparatorAsCharacterLiteral) {
@@ -476,11 +480,65 @@ TEST(Transpiler, RejectsLowercaseGenericTag) {
   EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnsupportedTag);
 }
 
-TEST(Transpiler, RejectsKeyOnComponent) {
+TEST(Transpiler, EmitsComponentKeyAsThirdArgument) {
   const Transpiler transpiler;
   const auto result = transpiler.transpile("@markup{<Counter key={identifier} count={number} />}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::component<CounterProps>(&Counter, CounterProps{.count = number}, identifier)");
+}
+
+TEST(Transpiler, EmitsComponentKeyWithNoProps) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<Counter key={identifier} />}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::component<CounterProps>(&Counter, CounterProps{}, identifier)");
+}
+
+TEST(Transpiler, EmitsComponentKeyWithChildren) {
+  const Transpiler transpiler;
+  const auto result =
+      transpiler.transpile("@markup{<Counter key={identifier} count={number}>child text</Counter>}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::component<CounterProps>(&Counter, CounterProps{.count = number, "
+            ".children = std::vector<graft::Node>{graft::text_node(\"child text\")}}, identifier)");
+}
+
+TEST(Transpiler, EmitsComponentKeyBetweenOtherAttributes) {
+  const Transpiler transpiler;
+  const auto result =
+      transpiler.transpile("@markup{<Counter count={number} key={identifier} label=\"Hi\" />}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::component<CounterProps>(&Counter, CounterProps{.count = number, "
+            ".label = std::string{\"Hi\"}}, identifier)");
+}
+
+TEST(Transpiler, RejectsBareComponentKey) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<Counter key />}");
   ASSERT_FALSE(result.has_value());
-  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnsupportedAttribute);
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnexpectedToken);
+  EXPECT_NE(result.error().message().find("expected an expression value"), std::string::npos);
+  EXPECT_NE(result.error().message().find("byte offset 17"), std::string::npos);
+}
+
+TEST(Transpiler, RejectsStringValuedComponentKey) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<Counter key=\"id\" />}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnexpectedToken);
+  EXPECT_NE(result.error().message().find("expected an expression value"), std::string::npos);
+  EXPECT_NE(result.error().message().find("byte offset 17"), std::string::npos);
+}
+
+TEST(Transpiler, RejectsTwoComponentKeys) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<Counter key={one} key={two} />}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::DuplicateAttribute);
 }
 
 TEST(Transpiler, EmitsProvide) {
@@ -530,15 +588,15 @@ TEST(Transpiler, EmitsChildrenOnlyComponent) {
   const auto result = transpiler.transpile("@markup{<Wrapper>inner</Wrapper>}");
   ASSERT_TRUE(result.has_value()) << result.error().message();
   EXPECT_EQ(result.value(),
-            "Wrapper(WrapperProps{.children = std::vector<graft::Node>"
-            "{graft::text_node(\"inner\")}})");
+            "graft::component<WrapperProps>(&Wrapper, WrapperProps{.children = "
+            "std::vector<graft::Node>{graft::text_node(\"inner\")}})");
 }
 
 TEST(Transpiler, EmitsEmptyPropsComponent) {
   const Transpiler transpiler;
   const auto result = transpiler.transpile("@markup{<Spacer />}");
   ASSERT_TRUE(result.has_value()) << result.error().message();
-  EXPECT_EQ(result.value(), "Spacer(SpacerProps{})");
+  EXPECT_EQ(result.value(), "graft::component<SpacerProps>(&Spacer, SpacerProps{})");
 }
 
 TEST(Transpiler, RejectsEventOnComponent) {

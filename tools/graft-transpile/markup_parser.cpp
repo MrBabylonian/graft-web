@@ -265,6 +265,7 @@ std::expected<std::string, TranspileError> MarkupParser::parse_component(
 
   std::vector<std::string> fields;
   std::vector<std::string_view> seen_names;
+  std::optional<std::string> key_expression;
   std::size_t children_attribute_start{0};
   bool has_children_attribute = false;
   std::string children_field;
@@ -277,10 +278,6 @@ std::expected<std::string, TranspileError> MarkupParser::parse_component(
                           "children requires an expression value");
       }
     }
-    if (parsed.name == "key") {
-      return make_error(TranspileErrorKind::UnsupportedAttribute, parsed.attribute_start,
-                        "key is not supported on component tags");
-    }
     if (parsed.name.starts_with("on:")) {
       return make_error(TranspileErrorKind::UnsupportedAttribute, parsed.attribute_start,
                         "events are not supported on component tags");
@@ -290,6 +287,14 @@ std::expected<std::string, TranspileError> MarkupParser::parse_component(
                         "duplicate attribute");
     }
     seen_names.push_back(parsed.name);
+    if (parsed.name == "key") {
+      if (!parsed.has_value || !parsed.value.is_expression) {
+        return make_error(TranspileErrorKind::UnexpectedToken, parsed.attribute_start,
+                          "expected an expression value");
+      }
+      key_expression = parsed.value.expression;
+      continue;
+    }
     std::string field;
     if (!parsed.has_value) {
       field = std::string{"."} + std::string{parsed.name} + " = true";
@@ -319,7 +324,8 @@ std::expected<std::string, TranspileError> MarkupParser::parse_component(
                       "children attribute conflicts with markup children");
   }
 
-  std::string result = std::string{tag_name} + "(" + std::string{tag_name} + "Props{";
+  std::string result = "graft::component<" + std::string{tag_name} + "Props>(&" +
+                       std::string{tag_name} + ", " + std::string{tag_name} + "Props{";
   if (!fields.empty()) {
     result += join_strings(fields, ", ");
   }
@@ -330,7 +336,12 @@ std::expected<std::string, TranspileError> MarkupParser::parse_component(
     result += ".children = std::vector<graft::Node>{" +
               join_strings(*child_emissions, ", ") + "}";
   }
-  result += "})";
+  result += "}";
+  if (key_expression) {
+    result += ", ";
+    result += *key_expression;
+  }
+  result += ")";
   return result;
 }
 
