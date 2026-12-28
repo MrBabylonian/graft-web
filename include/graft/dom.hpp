@@ -48,10 +48,10 @@ struct DomChild {
 // Called for an event that reached a listener, with the nodes that
 // carry an identity from the event's target upwards, innermost first
 // (for an event that does not bubble, the target only),
-// and the target's value when it has a text one.
+// and the data the underlying event carries.
 // What it returns is applied to the dom event.
 using DomEventListener = std::function<EventOutcome(
-    const std::vector<DomNodeId>& stamped_lineage, std::optional<std::string> target_value)>;
+    const std::vector<DomNodeId>& stamped_lineage, EventData event_data)>;
 
 // Abstraction over the host document. High-level runtime code
 // depends only on this interface; the browser implementation is
