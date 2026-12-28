@@ -273,6 +273,37 @@ class FakeDom final : public Dom {
     }
   }
 
+  LocationListenerId add_location_listener(LocationListener listener) override {
+    const LocationListenerId listener_id = next_location_listener_id_++;
+    location_listeners_.emplace(listener_id, std::move(listener));
+    return listener_id;
+  }
+
+  void remove_location_listener(LocationListenerId listener_id) override {
+    location_listeners_.erase(listener_id);
+  }
+
+  void notify_location_changed() override {
+    std::vector<LocationListenerId> listener_ids;
+    listener_ids.reserve(location_listeners_.size());
+    for (const auto& [listener_id, listener] : location_listeners_) {
+      listener_ids.push_back(listener_id);
+    }
+    for (const LocationListenerId listener_id : listener_ids) {
+      const auto iterator = location_listeners_.find(listener_id);
+      if (iterator == location_listeners_.end()) {
+        continue;
+      }
+      // A copy: the listener may remove itself or others while running.
+      const LocationListener listener = iterator->second;
+      listener();
+    }
+  }
+
+  [[nodiscard]] std::size_t location_listener_count() const {
+    return location_listeners_.size();
+  }
+
   std::expected<void, DomError> push_history(std::string_view url) override {
     if (!history_stack_.empty()) {
       history_stack_.erase(history_stack_.begin() + static_cast<std::ptrdiff_t>(current_index_) + 1,
@@ -295,7 +326,12 @@ class FakeDom final : public Dom {
     if (target < 0 || static_cast<std::size_t>(target) >= history_stack_.size()) {
       return;
     }
-    current_index_ = static_cast<std::size_t>(target);
+    const std::size_t next_index = static_cast<std::size_t>(target);
+    if (next_index == current_index_) {
+      return;
+    }
+    current_index_ = next_index;
+    notify_location_changed();
   }
 
   std::expected<std::string, DomError> current_url() const override {
@@ -344,6 +380,8 @@ class FakeDom final : public Dom {
   }
 
   std::map<DomNodeId, FakeNode> nodes_;
+  std::map<LocationListenerId, LocationListener> location_listeners_;
+  LocationListenerId next_location_listener_id_{1};
   mutable std::set<DomNodeId> stamped_nodes_;
   mutable std::vector<std::string> rejected_calls_;
   std::vector<DomNodeId> placements_;

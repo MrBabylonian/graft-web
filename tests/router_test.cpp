@@ -194,9 +194,62 @@ TEST(UrlComponent, RoundTripsThroughEncoding) {
   EXPECT_EQ(encode_query({{"q", "a b"}, {"page", "2"}}), "q=a%20b&page=2");
 }
 
+TEST(DomLocation, NotifiesSubscribersAndRemovesThem) {
+  test::FakeDom dom;
+  int first_calls = 0;
+  int second_calls = 0;
+  const LocationListenerId first_id =
+      dom.add_location_listener([&] { ++first_calls; });
+  const LocationListenerId second_id =
+      dom.add_location_listener([&] { ++second_calls; });
+
+  dom.notify_location_changed();
+  EXPECT_EQ(first_calls, 1);
+  EXPECT_EQ(second_calls, 1);
+
+  dom.remove_location_listener(first_id);
+  dom.notify_location_changed();
+  EXPECT_EQ(first_calls, 1);
+  EXPECT_EQ(second_calls, 2);
+
+  dom.remove_location_listener(second_id);
+  EXPECT_EQ(dom.location_listener_count(), 0);
+}
+
+TEST(DomLocation, ListenerRemovedDuringNotificationIsSkipped) {
+  test::FakeDom dom;
+  std::vector<int> call_order;
+  LocationListenerId second_id{0};
+  const LocationListenerId first_id = dom.add_location_listener([&] {
+    call_order.push_back(1);
+    dom.remove_location_listener(second_id);
+  });
+  second_id = dom.add_location_listener([&] { call_order.push_back(2); });
+  EXPECT_EQ(first_id, LocationListenerId{1});
+  EXPECT_EQ(second_id, LocationListenerId{2});
+
+  dom.notify_location_changed();
+  EXPECT_EQ(call_order, (std::vector<int>{1}));
+}
+
+TEST(DomLocation, GoHistoryNotifiesOnlyWhenPositionChanges) {
+  test::FakeDom dom;
+  ASSERT_TRUE(dom.push_history("/").has_value());
+  ASSERT_TRUE(dom.push_history("/user/7").has_value());
+  int location_changes = 0;
+  dom.add_location_listener([&] { ++location_changes; });
+
+  dom.go_history(-1);
+  EXPECT_EQ(location_changes, 1);
+  dom.go_history(99);
+  EXPECT_EQ(location_changes, 1);
+  dom.go_history(1);
+  EXPECT_EQ(location_changes, 2);
+}
+
 TEST(UrlHistory, PushReplaceBackAndCurrentPathThroughDom) {
   test::FakeDom dom;
-  dom.push_history("/");
+  ASSERT_TRUE(dom.push_history("/").has_value());
   const UrlHistory history{dom};
   EXPECT_EQ(history.current_path(), "/");
 
@@ -218,7 +271,7 @@ TEST(UrlHistory, PushReplaceBackAndCurrentPathThroughDom) {
 
 TEST(RouteHistory, PushesTheGivenRoute) {
   test::FakeDom dom;
-  dom.push_history("/");
+  ASSERT_TRUE(dom.push_history("/").has_value());
   const UrlHistory history{dom};
   const RouteHistory<Routes> navigate{history};
   navigate(Routes{Files{"x/y"}});
@@ -227,7 +280,7 @@ TEST(RouteHistory, PushesTheGivenRoute) {
 
 TEST(Link, RendersAnchorWithRouteHrefAndNavigatesOnClick) {
   test::FakeDom dom;
-  dom.push_history("/");
+  ASSERT_TRUE(dom.push_history("/").has_value());
   const UrlHistory history{dom};
   const Node node = link(history, Routes{User{"9"}}, {text_node("Profile")});
   const auto* element_node = std::get_if<ElementNode>(&node);

@@ -53,6 +53,12 @@ struct DomChild {
 using DomEventListener = std::function<EventOutcome(
     const std::vector<DomNodeId>& stamped_lineage, EventData event_data)>;
 
+// Called when the page location may have changed. Subscriptions are
+// taken through Dom::add_location_listener and released with
+// remove_location_listener.
+using LocationListener = std::function<void()>;
+using LocationListenerId = std::uint64_t;
+
 // Abstraction over the host document. High-level runtime code
 // depends only on this interface; the browser implementation is
 // Embind-based and compiled only in the wasm preset. Native
@@ -99,6 +105,17 @@ class Dom {
   // server renderer marks boundaries in its markup.
   virtual std::expected<std::vector<DomChild>, DomError> child_nodes(
       DomNodeId parent_id) const = 0;
+
+  // Registers a callback for location changes; returns its subscription id.
+  virtual LocationListenerId add_location_listener(LocationListener listener) = 0;
+
+  // Removes a subscription; unknown ids are ignored.
+  virtual void remove_location_listener(LocationListenerId listener_id) = 0;
+
+  // Notifies every currently registered listener. Implementations snapshot
+  // the ids so a listener may remove itself or another listener while running;
+  // a listener removed before its turn is skipped.
+  virtual void notify_location_changed() = 0;
 
   // History access for the router. The browser implementation
   // delegates to the browser History API; push/replace take the

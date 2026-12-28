@@ -18,6 +18,11 @@ namespace graft {
 class BrowserDom final : public Dom {
  public:
   BrowserDom();
+  ~BrowserDom() override;
+  BrowserDom(const BrowserDom&) = delete;
+  BrowserDom& operator=(const BrowserDom&) = delete;
+  BrowserDom(BrowserDom&&) = delete;
+  BrowserDom& operator=(BrowserDom&&) = delete;
 
   std::expected<DomNodeId, DomError> create_element(
       std::string_view tag_name, std::optional<std::string_view> namespace_uri) override;
@@ -57,6 +62,12 @@ class BrowserDom final : public Dom {
   void go_history(int steps) override;
 
   std::expected<std::string, DomError> current_url() const override;
+
+  LocationListenerId add_location_listener(LocationListener listener) override;
+
+  void remove_location_listener(LocationListenerId listener_id) override;
+
+  void notify_location_changed() override;
 
   std::expected<void, DomError> set_event_listener(DomNodeId node_id, std::string_view event_name,
                                                    DomEventListener listener) override;
@@ -101,6 +112,10 @@ class BrowserDom final : public Dom {
     std::int32_t slot{-1};
   };
   std::map<DomNodeId, std::map<std::string, AttachedListener>> attached_listeners_;
+
+  // Location subscriptions, keyed by id.
+  std::map<LocationListenerId, LocationListener> location_listeners_;
+  LocationListenerId next_location_listener_id_{1};
 };
 
 }  // namespace graft

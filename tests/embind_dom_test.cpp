@@ -655,6 +655,18 @@ int main() {
   CHECK(guard_data.selected_index == std::optional<int>{-1});
   CHECK(guard_data.files.empty());
 
+  // Location changes: a popstate reaches listeners; removal stops them.
+  std::int32_t location_changes = 0;
+  const LocationListenerId location_listener =
+      dom.add_location_listener([&] { ++location_changes; });
+  val popstate_event = val::global("Event").new_(std::string{"popstate"});
+  val::global("window").call<bool>("dispatchEvent", popstate_event);
+  CHECK(location_changes == 1);
+  dom.remove_location_listener(location_listener);
+  val second_popstate_event = val::global("Event").new_(std::string{"popstate"});
+  val::global("window").call<bool>("dispatchEvent", second_popstate_event);
+  CHECK(location_changes == 1);
+
   // value and checked reach the live control, not only its markup.
   auto field = dom.create_element("input", std::nullopt);
   CHECK(field.has_value());
