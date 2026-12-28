@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "graft/component.hpp"
 #include "graft/event.hpp"
 #include "graft/node.hpp"
 
@@ -78,16 +79,9 @@ class ElementBuilder {
     return std::forward<Self>(self);
   }
 
-  template <typename Self, typename KeyValue>
-  Self&& key(this Self&& self, KeyValue key) requires(
-      std::convertible_to<KeyValue, std::string_view> ||
-      ((std::integral<KeyValue> || std::floating_point<KeyValue>) &&
-       !std::same_as<std::decay_t<KeyValue>, bool>)) {
-    if constexpr (std::integral<KeyValue> || std::floating_point<KeyValue>) {
-      self.node_.key = std::to_string(key);
-    } else {
-      self.node_.key = std::string{key};
-    }
+  template <typename Self, ValidKeyValue KeyValue>
+  Self&& key(this Self&& self, KeyValue key) {
+    self.node_.key = normalize_key(key);
     return std::forward<Self>(self);
   }
 

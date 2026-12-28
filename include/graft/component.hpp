@@ -68,4 +68,47 @@ Node component_of(Body body) {
   }}};
 }
 
+// A component position whose render is a plain function of its props.
+// The props are copied into the call on every render.
+template <typename Props>
+class FunctionComponent final : public ComponentBase {
+ public:
+  FunctionComponent(Node (*render_function)(Props), Props props)
+      : render_function_{render_function}, props_{std::move(props)} {}
+
+  Node render() override { return render_function_(props_); }
+
+  [[nodiscard]] ComponentIdentity identity() const override {
+    return ComponentIdentity{typeid(Node (*)(Props)),
+                             reinterpret_cast<const void*>(render_function_)};
+  }
+
+ private:
+  Node (*render_function_)(Props);
+  Props props_;
+};
+
+// A component position formed from a render function and its props.
+// Reconciliation creates a fresh component object per pass and keeps
+// the position's hooks while the identity is unchanged.
+template <typename Props>
+  requires std::copy_constructible<Props>
+Node component(Node (*render_function)(Props), Props props) {
+  return Node{ComponentNode{
+      .construct_component = [render_function, props = std::move(props)] {
+        return std::unique_ptr<ComponentBase>{
+            std::make_unique<FunctionComponent<Props>>(render_function, props)};
+      }}};
+}
+
+// The keyed form: the key goes through the same conversion as an
+// element key.
+template <typename Props, ValidKeyValue KeyValue>
+  requires std::copy_constructible<Props>
+Node component(Node (*render_function)(Props), Props props, KeyValue key) {
+  Node node = component<Props>(render_function, std::move(props));
+  std::get<ComponentNode>(node).key = normalize_key(key);
+  return node;
+}
+
 }  // namespace graft
