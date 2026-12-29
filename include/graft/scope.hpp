@@ -26,6 +26,31 @@ class Dom;
 class EffectEntry;
 struct RealizedNode;
 
+// One type-erased context value from a context provider, carried
+// by a component scope so lookup can reach it without copying the
+// value.
+struct ContextEntry {
+  std::type_index value_type;
+  // Must be non-null for a valid entry; lookup ignores malformed
+  // entries whose storage is null rather than dereferencing them.
+  std::shared_ptr<const void> value_storage;
+};
+
+[[nodiscard]] inline ContextEntry make_context_entry(const ContextNode& context_node) {
+  return ContextEntry{context_node.value_type, context_node.value_storage};
+}
+
+// The value from the first valid entry whose type matches, or null.
+[[nodiscard]] inline const void* find_context_entry_value(
+    const std::vector<ContextEntry>& entries, std::type_index value_type) noexcept {
+  for (const ContextEntry& entry : entries) {
+    if (entry.value_type == value_type && entry.value_storage != nullptr) {
+      return entry.value_storage.get();
+    }
+  }
+  return nullptr;
+}
+
 // A component instance's runtime context: one per mounted
 // component position. Owns the hook storage for the component's
 // lifetime, its place in the mount tree, and the re-render
@@ -135,22 +160,27 @@ class ComponentScope {
   // The context values this component provides, one per type. They
   // live exactly as long as the component.
   void provide(std::type_index value_type, std::shared_ptr<const void> value) {
-    for (auto& [provided_type, provided_value] : provided_) {
-      if (provided_type == value_type) {
-        provided_value = std::move(value);
+    for (ContextEntry& entry : provided_) {
+      if (entry.value_type == value_type) {
+        entry.value_storage = std::move(value);
         return;
       }
     }
-    provided_.emplace_back(value_type, std::move(value));
+    provided_.push_back(ContextEntry{value_type, std::move(value)});
   }
 
   [[nodiscard]] const void* provided(std::type_index value_type) const noexcept {
-    for (const auto& [provided_type, provided_value] : provided_) {
-      if (provided_type == value_type) {
-        return provided_value.get();
-      }
-    }
-    return nullptr;
+    return find_context_entry_value(provided_, value_type);
+  }
+
+  // Context entries from the enclosing context nodes between this
+  // component and its parent scope, nearest first.
+  [[nodiscard]] const std::vector<ContextEntry>& inherited_context() const noexcept {
+    return inherited_context_;
+  }
+
+  void set_inherited_context(std::vector<ContextEntry> context_entries) {
+    inherited_context_ = std::move(context_entries);
   }
 
   // Schedules a re-render. Called by use_state's set; the queue
@@ -214,8 +244,8 @@ class ComponentScope {
   std::set<std::size_t> listened_pending_work_;
   graft::RealizedNode* realized_{nullptr};
   std::vector<std::shared_ptr<EffectEntry>> effect_entries_;
-  std::vector<std::pair<std::type_index, std::shared_ptr<const void>>> provided_;
-
+  std::vector<ContextEntry> provided_;
+  std::vector<ContextEntry> inherited_context_;
   static inline std::atomic<std::size_t> next_scope_id_{1};
 };
 

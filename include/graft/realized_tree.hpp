@@ -144,8 +144,20 @@ void collect_dom_nodes(const RealizedNode& realized, std::vector<DomNodeId>& nod
 // a top-level one (a portal starts a new root).
 [[nodiscard]] std::optional<DomNodeId> binding_root_above(const RealizedNode& realized);
 
+// The nearest enclosing component scope and the inherited context
+// entries from ContextNode ancestors between the position and it.
+struct EnclosingScopeContext {
+  ComponentScope* scope{nullptr};
+  std::vector<ContextEntry> inherited_context;
+};
+
 // The scope of the component the position is mounted inside, or null.
 [[nodiscard]] ComponentScope* enclosing_scope(const RealizedNode& realized);
+[[nodiscard]] EnclosingScopeContext enclosing_scope_context(const RealizedNode& realized);
+
+// Context entries from the context node ancestors between this
+// position and its enclosing component scope, nearest first.
+[[nodiscard]] std::vector<ContextEntry> enclosing_context(const RealizedNode& realized);
 
 // The namespace the nearest element above hands down. A portal's
 // content sits in another host, so the walk stops there.

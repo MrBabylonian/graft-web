@@ -5,6 +5,7 @@
 #include <optional>
 #include <typeindex>
 #include <utility>
+#include <vector>
 
 #include "graft/hooks.hpp"
 #include "graft/scope.hpp"
@@ -12,14 +13,24 @@
 
 namespace graft {
 
-// Walks the parent chain upward and returns the nearest ancestor
-// provider's current value for ContextValue. Ancestors without a
-// provider for the type are skipped.
+// Searches the inherited context entries and the parent chain upward,
+// nearest first: the scope's inherited entries, then each ancestor's
+// provided values followed by that ancestor's inherited entries.
+// Returns the first provider's current value for ContextValue.
 template <typename ContextValue>
 std::optional<ContextValue> find_context_value(const ComponentScope& scope) {
+  const std::type_index value_type = typeid(ContextValue);
+  if (const void* value = find_context_entry_value(scope.inherited_context(), value_type);
+      value != nullptr) {
+    return *static_cast<const ContextValue*>(value);
+  }
   for (const ComponentScope* current = scope.parent(); current != nullptr;
        current = current->parent()) {
-    if (const void* value = current->provided(typeid(ContextValue)); value != nullptr) {
+    if (const void* value = current->provided(value_type); value != nullptr) {
+      return *static_cast<const ContextValue*>(value);
+    }
+    if (const void* value = find_context_entry_value(current->inherited_context(), value_type);
+        value != nullptr) {
       return *static_cast<const ContextValue*>(value);
     }
   }

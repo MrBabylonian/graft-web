@@ -102,6 +102,11 @@ class ServerWriter {
     } else if (const auto* fragment_node = std::get_if<FragmentNode>(&node)) {
       write_children(fragment_node->children, enclosing_scope);
     } else if (const auto* context_node = std::get_if<ContextNode>(&node)) {
+      context_stack_.push_back(make_context_entry(*context_node));
+      struct PopContext {
+        std::vector<ContextEntry>& stack;
+        ~PopContext() { stack.pop_back(); }
+      } pop_context{context_stack_};
       write_children(context_node->children, enclosing_scope);
     } else if (const auto* component_node = std::get_if<ComponentNode>(&node)) {
       write_component(*component_node, enclosing_scope);
@@ -121,6 +126,10 @@ class ServerWriter {
   void write_component(const ComponentNode& component_node, ComponentScope* enclosing_scope) {
     ComponentScope scope{component_node.construct_component(), {}};
     scope.set_parent(enclosing_scope);
+    if (!context_stack_.empty()) {
+      scope.set_inherited_context(
+          std::vector<ContextEntry>(context_stack_.rbegin(), context_stack_.rend()));
+    }
     const Node rendered = scope.render_without_effects();
     if (scope.pending_work().has_value() && !scope.pending_work()->is_complete()) {
       if (!pending_work_flags_.empty() && pending_work_flags_.back() != nullptr) {
@@ -131,6 +140,19 @@ class ServerWriter {
             "fallback, and was left empty");
       }
     }
+    if (context_stack_.empty()) {
+      write_node(rendered, &scope);
+      return;
+    }
+    // Context entries enclosing this component stay on its scope; its
+    // rendered children inherit only context nodes inside its own output
+    // and reach the outer entries through the scope chain.
+    struct RestoreContext {
+      std::vector<ContextEntry>& stack;
+      std::vector<ContextEntry> outer_context;
+      ~RestoreContext() { stack = std::move(outer_context); }
+    } restore_context{context_stack_,
+                      std::exchange(context_stack_, std::vector<ContextEntry>{})};
     write_node(rendered, &scope);
   }
 
@@ -308,6 +330,9 @@ class ServerWriter {
   // that ends its render suspended sets the innermost. Null marks a
   // fallback, where suspend() is not allowed.
   std::vector<bool*> pending_work_flags_;
+  // Enclosing context node entries, outermost first; pushed on enter
+  // and popped on leave so sibling subtrees do not see each other.
+  std::vector<ContextEntry> context_stack_;
   bool previous_was_text_{false};
   bool newline_guard_pending_{false};
   // What the enclosing element hands down, and how its text is written.

@@ -121,8 +121,13 @@ class Reconciler {
   };
 
   // Re-renders the component behind a component position and keeps
-  // its boundary's list of suspended components current.
+  // its boundary's list of suspended components current, refreshing
+  // its inherited context from its live realized ancestors first.
   std::expected<ComponentRender, DomError> rerender_component(ComponentScope& scope);
+
+  // One render pass for a scope whose inherited context the caller
+  // has already set.
+  std::expected<ComponentRender, DomError> render_component(ComponentScope& scope);
 
   // Suspense. A boundary mounts its children where it sits; while a
   // component below it is suspended, the children move to an offscreen

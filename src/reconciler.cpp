@@ -505,14 +505,17 @@ std::expected<void, DomError> Reconciler::realize_node(Node node, RealizedNode& 
     return {};
   }
 
-  if (const auto* context_node = std::get_if<ContextNode>(&node)) {
+  if (std::holds_alternative<ContextNode>(node)) {
     realized.kind = RealizedKind::Context;
+    // Store the node before mounting its children so they see its
+    // value while they mount.
+    realized.node_copy = std::move(node);
+    const ContextNode& context_node = std::get<ContextNode>(realized.node_copy);
     if (auto children_result =
-            mount_children(context_node->children, realized, placement, hydration);
+            mount_children(context_node.children, realized, placement, hydration);
         !children_result) {
       return children_result;
     }
-    realized.node_copy = std::move(node);
     return {};
   }
 
@@ -551,9 +554,11 @@ std::expected<void, DomError> Reconciler::realize_node(Node node, RealizedNode& 
           return std::move(render_result->tree);
         });
     realized.component_scope->set_realized(&realized);
-    realized.component_scope->set_parent(enclosing_scope(realized));
+    const EnclosingScopeContext enclosing = enclosing_scope_context(realized);
+    realized.component_scope->set_parent(enclosing.scope);
     realized.component_scope->set_dom(&dom_);
-    auto render_result = rerender_component(*realized.component_scope);
+    realized.component_scope->set_inherited_context(std::move(enclosing.inherited_context));
+    auto render_result = render_component(*realized.component_scope);
     if (!render_result.has_value()) {
       return std::unexpected{render_result.error()};
     }
@@ -752,12 +757,15 @@ std::expected<void, DomError> Reconciler::patch_node(const Node& next_node, Real
     return {};
   }
 
-  if (const auto* next_context = std::get_if<ContextNode>(&next_node)) {
-    if (auto children_result = reconcile_children(next_context->children, realized);
+  if (std::holds_alternative<ContextNode>(next_node)) {
+    // Store the next node before reconciling its children so a
+    // changed value is visible to the child pass.
+    realized.node_copy = next_node;
+    const ContextNode& context_node = std::get<ContextNode>(realized.node_copy);
+    if (auto children_result = reconcile_children(context_node.children, realized);
         !children_result) {
       return children_result;
     }
-    realized.node_copy = next_node;
     return {};
   }
 
@@ -985,6 +993,13 @@ std::expected<void, DomError> Reconciler::reconcile_keyed_children(
 }
 
 std::expected<Reconciler::ComponentRender, DomError> Reconciler::rerender_component(ComponentScope& scope) {
+  if (const RealizedNode* current_position = scope.realized(); current_position != nullptr) {
+    scope.set_inherited_context(enclosing_context(*current_position));
+  }
+  return render_component(scope);
+}
+
+std::expected<Reconciler::ComponentRender, DomError> Reconciler::render_component(ComponentScope& scope) {
   const bool was_suspended = scope.pending_work().has_value();
   auto render_result = scope.render_pass();
   if (!render_result.has_value()) {
