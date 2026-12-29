@@ -103,8 +103,11 @@ class ServerWriter {
       write_children(fragment_node->children, enclosing_scope);
     } else if (const auto* context_node = std::get_if<ContextNode>(&node)) {
       context_stack_.push_back(make_context_entry(*context_node));
+      struct PopContext {
+        std::vector<ContextEntry>& stack;
+        ~PopContext() { stack.pop_back(); }
+      } pop_context{context_stack_};
       write_children(context_node->children, enclosing_scope);
-      context_stack_.pop_back();
     } else if (const auto* component_node = std::get_if<ComponentNode>(&node)) {
       write_component(*component_node, enclosing_scope);
     } else if (const auto* suspense_node = std::get_if<SuspenseNode>(&node)) {
@@ -144,10 +147,13 @@ class ServerWriter {
     // Context entries enclosing this component stay on its scope; its
     // rendered children inherit only context nodes inside its own output
     // and reach the outer entries through the scope chain.
-    std::vector<ContextEntry> outer_context =
-        std::exchange(context_stack_, std::vector<ContextEntry>{});
+    struct RestoreContext {
+      std::vector<ContextEntry>& stack;
+      std::vector<ContextEntry> outer_context;
+      ~RestoreContext() { stack = std::move(outer_context); }
+    } restore_context{context_stack_,
+                      std::exchange(context_stack_, std::vector<ContextEntry>{})};
     write_node(rendered, &scope);
-    context_stack_ = std::move(outer_context);
   }
 
   // The children are rendered first; when any component below is

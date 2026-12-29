@@ -554,9 +554,11 @@ std::expected<void, DomError> Reconciler::realize_node(Node node, RealizedNode& 
           return std::move(render_result->tree);
         });
     realized.component_scope->set_realized(&realized);
-    realized.component_scope->set_parent(enclosing_scope(realized));
+    const EnclosingScopeContext enclosing = enclosing_scope_context(realized);
+    realized.component_scope->set_parent(enclosing.scope);
     realized.component_scope->set_dom(&dom_);
-    auto render_result = rerender_component(*realized.component_scope);
+    realized.component_scope->set_inherited_context(std::move(enclosing.inherited_context));
+    auto render_result = render_component(*realized.component_scope);
     if (!render_result.has_value()) {
       return std::unexpected{render_result.error()};
     }
@@ -994,6 +996,10 @@ std::expected<Reconciler::ComponentRender, DomError> Reconciler::rerender_compon
   if (const RealizedNode* current_position = scope.realized(); current_position != nullptr) {
     scope.set_inherited_context(enclosing_context(*current_position));
   }
+  return render_component(scope);
+}
+
+std::expected<Reconciler::ComponentRender, DomError> Reconciler::render_component(ComponentScope& scope) {
   const bool was_suspended = scope.pending_work().has_value();
   auto render_result = scope.render_pass();
   if (!render_result.has_value()) {

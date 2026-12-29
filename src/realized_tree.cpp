@@ -130,19 +130,12 @@ std::optional<DomNodeId> binding_root_above(const RealizedNode& realized) {
   return std::nullopt;
 }
 
-namespace {
-
-struct EnclosingScopeContext {
-  ComponentScope* enclosing_scope{nullptr};
-  std::vector<ContextEntry> inherited_context;
-};
-
-EnclosingScopeContext find_enclosing_scope_context(const RealizedNode& realized) {
+EnclosingScopeContext enclosing_scope_context(const RealizedNode& realized) {
   EnclosingScopeContext result;
   for (const RealizedNode* ancestor = realized.parent; ancestor != nullptr;
        ancestor = ancestor->parent) {
     if (ancestor->component_scope != nullptr) {
-      result.enclosing_scope = ancestor->component_scope.get();
+      result.scope = ancestor->component_scope.get();
       break;
     }
     if (ancestor->kind != RealizedKind::Context) {
@@ -155,14 +148,12 @@ EnclosingScopeContext find_enclosing_scope_context(const RealizedNode& realized)
   return result;
 }
 
-}  // namespace
-
 ComponentScope* enclosing_scope(const RealizedNode& realized) {
-  return find_enclosing_scope_context(realized).enclosing_scope;
+  return enclosing_scope_context(realized).scope;
 }
 
 std::vector<ContextEntry> enclosing_context(const RealizedNode& realized) {
-  return find_enclosing_scope_context(realized).inherited_context;
+  return enclosing_scope_context(realized).inherited_context;
 }
 
 std::optional<std::string> inherited_namespace(const RealizedNode& realized) {

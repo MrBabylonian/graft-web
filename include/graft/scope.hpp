@@ -31,6 +31,8 @@ struct RealizedNode;
 // value.
 struct ContextEntry {
   std::type_index value_type;
+  // Must be non-null for a valid entry; lookup ignores malformed
+  // entries whose storage is null rather than dereferencing them.
   std::shared_ptr<const void> value_storage;
 };
 
@@ -38,7 +40,7 @@ struct ContextEntry {
   return ContextEntry{context_node.value_type, context_node.value_storage};
 }
 
-// The value from the first entry whose type matches, or null.
+// The value from the first valid entry whose type matches, or null.
 [[nodiscard]] inline const void* find_context_entry_value(
     const std::vector<ContextEntry>& entries, std::type_index value_type) noexcept {
   for (const ContextEntry& entry : entries) {
@@ -244,7 +246,6 @@ class ComponentScope {
   std::vector<std::shared_ptr<EffectEntry>> effect_entries_;
   std::vector<ContextEntry> provided_;
   std::vector<ContextEntry> inherited_context_;
-
   static inline std::atomic<std::size_t> next_scope_id_{1};
 };
 
