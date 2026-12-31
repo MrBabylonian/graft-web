@@ -157,6 +157,7 @@ if(GRAFT_BUILD_TESTS)
   enable_testing()
   add_executable(graft_tests
     tests/worker_service_test.cpp
+    tests/worker_hook_test.cpp
     tests/mounted_app_test.cpp
     tests/builder_test.cpp
     tests/dom_test.cpp
