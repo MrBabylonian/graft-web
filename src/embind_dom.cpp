@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "graft/failure_reporter.hpp"
+#include "graft/fetch_browser.hpp"
 
 namespace graft {
 
@@ -251,6 +252,7 @@ void graft_notify_location_changed() {
 
 BrowserDom::BrowserDom() {
   live_browser_doms().push_back(this);
+  install_browser_fetch();
 }
 
 BrowserDom::~BrowserDom() {

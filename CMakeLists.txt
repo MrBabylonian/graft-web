@@ -89,7 +89,7 @@ if(GRAFT_ENABLE_EMBIND)
     message(WARNING "GRAFT_ENABLE_EMBIND is set but the target is not Emscripten; "
                     "the Embind Dom implementation is not built")
   else()
-    add_library(graft_embind_dom src/embind_dom.cpp)
+    add_library(graft_embind_dom src/embind_dom.cpp src/fetch_browser.cpp)
     target_link_libraries(graft_embind_dom PUBLIC graft)
     # Embind's val/emval runtime lives in this system library.
     target_link_options(graft_embind_dom PUBLIC "SHELL:-lembind")
@@ -175,6 +175,18 @@ if(GRAFT_ENABLE_EMBIND)
       "${CMAKE_CURRENT_SOURCE_DIR}/examples/workers")
     target_include_directories(workers_example PRIVATE
       "${CMAKE_CURRENT_SOURCE_DIR}/examples/workers")
+
+    # The fetch example: an effect starts a fetch task and cancels it
+    # when the request changes.
+    graft_add_transpiled_browser_module(fetch_example
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/fetch/components.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/fetch/main.cpp")
+
+    # The async example: use_task over fetch inside one Suspense
+    # boundary, with the mode driving the dependency.
+    graft_add_transpiled_browser_module(async_example
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/async/components.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/async/main.cpp")
   endif()
 endif()
 
@@ -182,6 +194,7 @@ if(GRAFT_BUILD_TESTS)
   find_package(GTest REQUIRED)
   enable_testing()
   add_executable(graft_tests
+    tests/async_hook_test.cpp
     tests/worker_service_test.cpp
     tests/worker_hook_test.cpp
     tests/mounted_app_test.cpp
@@ -199,6 +212,7 @@ if(GRAFT_BUILD_TESTS)
     tests/runtime_test.cpp
     tests/server_renderer_test.cpp
     tests/suspense_test.cpp
+    tests/task_test.cpp
     tests/transpiler_test.cpp)
   target_link_libraries(graft_tests PRIVATE graft_transpile_core GTest::gtest_main)
   add_test(NAME graft_tests COMMAND graft_tests)
