@@ -5,6 +5,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace graft {
@@ -31,7 +32,7 @@ class PromiseSource {
   // Called when a promise is destroyed before it settled: a source
   // that stored its address drops it. A source that never stores a
   // pointer leaves this no-op.
-  virtual void untrack(class FetchPromise& promise) {}
+  virtual void untrack(class FetchPromise&) {}
 };
 
 // Thrown at a `co_await graft::fetch(...)` site when the browser
