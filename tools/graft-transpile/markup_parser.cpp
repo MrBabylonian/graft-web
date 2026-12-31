@@ -31,11 +31,6 @@ bool is_directive_character(char character) {
   return is_name_start(character) || (character >= '0' && character <= '9') || character == '_';
 }
 
-struct DirectiveMatch {
-  std::string_view name;
-  std::size_t end{0};
-};
-
 std::optional<DirectiveMatch> match_directive(std::string_view markup, std::size_t position) {
   if (position >= markup.size() || markup[position] != '@') {
     return std::nullopt;
@@ -289,9 +284,9 @@ std::expected<std::string, TranspileError> MarkupParser::parse() const {
   return result;
 }
 
-std::expected<std::string, TranspileError> MarkupParser::parse_node(std::string_view foreign_namespace,
-                                                                    std::size_t depth,
-                                                                    bool inside_directive_body) const {
+std::expected<std::string, TranspileError> MarkupParser::parse_node(
+    std::string_view foreign_namespace, std::size_t depth,
+    bool stop_text_at_closing_brace) const {
   if (depth > 128) {
     return make_error(TranspileErrorKind::UnexpectedToken, cursor_, "markup is nested too deeply");
   }
@@ -309,8 +304,8 @@ std::expected<std::string, TranspileError> MarkupParser::parse_node(std::string_
     return parse_expression();
   }
   if (markup_[cursor_] == '@') {
-    if (match_directive(markup_, cursor_).has_value()) {
-      return parse_directive(foreign_namespace, depth);
+    if (const auto directive = match_directive(markup_, cursor_)) {
+      return parse_directive(foreign_namespace, depth, *directive);
     }
     if (cursor_ + 1 < markup_.size() && is_directive_character(markup_[cursor_ + 1])) {
       std::size_t name_end = cursor_ + 1;
@@ -324,7 +319,7 @@ std::expected<std::string, TranspileError> MarkupParser::parse_node(std::string_
   }
   const std::size_t start = cursor_;
   while (cursor_ < markup_.size() && markup_[cursor_] != '<' && markup_[cursor_] != '{' &&
-         !(inside_directive_body && markup_[cursor_] == '}')) {
+         !(stop_text_at_closing_brace && markup_[cursor_] == '}')) {
     ++cursor_;
   }
   const std::string_view text = trim(markup_.substr(start, cursor_ - start));
@@ -335,25 +330,20 @@ std::expected<std::string, TranspileError> MarkupParser::parse_node(std::string_
 }
 
 std::expected<std::string, TranspileError> MarkupParser::parse_directive(
-    std::string_view foreign_namespace, std::size_t depth) const {
+    std::string_view foreign_namespace, std::size_t depth, DirectiveMatch directive) const {
   const std::size_t directive_start = cursor_;
-  const auto directive = match_directive(markup_, cursor_);
-  if (!directive.has_value()) {
-    return make_error(TranspileErrorKind::UnsupportedTag, directive_start,
-                      "unsupported directive");
-  }
-  cursor_ = directive->end;
-  if (directive->name == "else") {
+  cursor_ = directive.end;
+  if (directive.name == "else") {
     return make_error(TranspileErrorKind::UnexpectedToken, directive_start, "unexpected @else");
   }
-  if (directive->name == "fragment") {
+  if (directive.name == "fragment") {
     auto children = parse_directive_body(foreign_namespace, depth, directive_start);
     if (!children.has_value()) {
       return std::unexpected<TranspileError>{children.error()};
     }
     return "graft::fragment(std::vector<graft::Node>{" + join_strings(*children, ", ") + "})";
   }
-  if (directive->name == "if") {
+  if (directive.name == "if") {
     auto condition = parse_parenthesized_header("if");
     if (!condition.has_value()) {
       return std::unexpected<TranspileError>{condition.error()};
@@ -390,7 +380,7 @@ std::expected<std::string, TranspileError> MarkupParser::parse_directive(
     return "(" + *condition + " ? " + directive_body_node(*then_children) + " : " +
            directive_body_node(else_children) + ")";
   }
-  if (directive->name == "for") {
+  if (directive.name == "for") {
     auto header = parse_parenthesized_header("for");
     if (!header.has_value()) {
       return std::unexpected<TranspileError>{header.error()};
@@ -412,7 +402,7 @@ std::expected<std::string, TranspileError> MarkupParser::parse_directive(
     result += "} return " + loop_nodes + "; }())";
     return result;
   }
-  if (directive->name == "suspense") {
+  if (directive.name == "suspense") {
     auto fallback = parse_named_directive_argument("suspense", "fallback");
     if (!fallback.has_value()) {
       return std::unexpected<TranspileError>{fallback.error()};
@@ -424,7 +414,7 @@ std::expected<std::string, TranspileError> MarkupParser::parse_directive(
     return "graft::suspense(" + *fallback + ", std::vector<graft::Node>{" +
            join_strings(*children, ", ") + "})";
   }
-  if (directive->name == "portal") {
+  if (directive.name == "portal") {
     auto target = parse_named_directive_argument("portal", "target");
     if (!target.has_value()) {
       return std::unexpected<TranspileError>{target.error()};
@@ -436,7 +426,7 @@ std::expected<std::string, TranspileError> MarkupParser::parse_directive(
     return "graft::portal(" + directive_body_node(*children) + ", " + *target + ")";
   }
   return make_error(TranspileErrorKind::UnsupportedTag, directive_start,
-                    "unsupported directive: @" + std::string{directive->name});
+                    "unsupported directive: @" + std::string{directive.name});
 }
 
 std::expected<std::string, TranspileError> MarkupParser::parse_parenthesized_header(
@@ -507,10 +497,7 @@ std::expected<std::string, TranspileError> MarkupParser::parse_named_directive_a
   if (!header.has_value()) {
     return std::unexpected<TranspileError>{header.error()};
   }
-  std::size_t content_start = open_paren + 1;
-  while (content_start < markup_.size() && is_whitespace(markup_[content_start])) {
-    ++content_start;
-  }
+  const std::size_t content_start = skip_whitespace_from(markup_, open_paren + 1);
   const std::string directive_label = "@" + std::string{directive_name};
   std::string argument_value;
   bool argument_seen = false;

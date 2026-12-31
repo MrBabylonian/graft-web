@@ -67,6 +67,7 @@ endfunction()
 # runs through node against the wasm module built alongside.
 function(graft_add_transpiled_browser_module module_name component_source main_source)
   set(generated_source "${CMAKE_CURRENT_BINARY_DIR}/${module_name}_gen.cpp")
+  get_filename_component(component_directory "${component_source}" DIRECTORY)
   if(CMAKE_CROSSCOMPILING)
     set(transpile_command
       node "${CMAKE_CURRENT_BINARY_DIR}/graft-transpile.js"
@@ -80,6 +81,7 @@ function(graft_add_transpiled_browser_module module_name component_source main_s
     DEPENDS graft-transpile "${component_source}"
     COMMENT "Transpiling ${component_source}")
   graft_add_browser_module(${module_name} "${generated_source}" "${main_source}")
+  target_include_directories(${module_name} PRIVATE "${component_directory}")
 endfunction()
 
 if(GRAFT_ENABLE_EMBIND)
@@ -123,8 +125,6 @@ if(GRAFT_ENABLE_EMBIND)
     graft_add_transpiled_browser_module(directives_example
       "${CMAKE_CURRENT_SOURCE_DIR}/examples/directives/components.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/examples/directives/main.cpp")
-    target_include_directories(directives_example PRIVATE
-      "${CMAKE_CURRENT_SOURCE_DIR}/examples/directives")
 
     # The hydration example: server-renders in wasm, lets the browser
     # parse the markup, then hydrates it.

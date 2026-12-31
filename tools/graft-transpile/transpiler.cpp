@@ -97,17 +97,12 @@ bool is_whitespace_character(char character) {
   return character == ' ' || character == '\t' || character == '\n' || character == '\r';
 }
 
-bool is_directive_character(char character) {
-  return (character >= 'A' && character <= 'Z') || (character >= 'a' && character <= 'z') ||
-         (character >= '0' && character <= '9') || character == '_';
-}
-
 std::optional<std::size_t> match_known_directive(std::string_view source, std::size_t position) {
   if (position >= source.size() || source[position] != '@') {
     return std::nullopt;
   }
   std::size_t end = position + 1;
-  while (end < source.size() && is_directive_character(source[end])) {
+  while (end < source.size() && is_identifier_character(source[end])) {
     ++end;
   }
   if (end == position + 1) {

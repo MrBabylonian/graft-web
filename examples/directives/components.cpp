@@ -10,7 +10,6 @@
 #include "components.hpp"
 #include "graft/builder.hpp"
 #include "graft/component.hpp"
-#include "graft/dom.hpp"
 #include "graft/element_ref.hpp"
 #include "graft/node.hpp"
 #include "graft/pending_work.hpp"

@@ -10,6 +10,13 @@
 
 namespace graft::transpile {
 
+// A directive name recognised at a node start and the offset just past
+// its name.
+struct DirectiveMatch {
+  std::string_view name;
+  std::size_t end{0};
+};
+
 // True for the directive names recognised at a node start.
 [[nodiscard]] bool is_known_directive_name(std::string_view name);
 
@@ -41,13 +48,16 @@ class MarkupParser {
     bool self_closing{false};
   };
 
-  [[nodiscard]] std::expected<std::string, TranspileError> parse_node(std::string_view foreign_namespace,
-                                                                       std::size_t depth,
-                                                                       bool inside_directive_body = false) const;
+  // When stop_text_at_closing_brace is true, a '}' at this node's
+  // position ends the enclosing directive body instead of becoming
+  // text. Only the directive body's top level sets it.
+  [[nodiscard]] std::expected<std::string, TranspileError> parse_node(
+      std::string_view foreign_namespace, std::size_t depth,
+      bool stop_text_at_closing_brace = false) const;
   [[nodiscard]] std::expected<std::string, TranspileError> parse_element(std::string_view foreign_namespace,
                                                                           std::size_t depth) const;
   [[nodiscard]] std::expected<std::string, TranspileError> parse_directive(
-      std::string_view foreign_namespace, std::size_t depth) const;
+      std::string_view foreign_namespace, std::size_t depth, DirectiveMatch directive) const;
   [[nodiscard]] std::expected<std::string, TranspileError> parse_parenthesized_header(
       std::string_view directive_name) const;
   [[nodiscard]] std::expected<std::string, TranspileError> parse_named_directive_argument(
