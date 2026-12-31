@@ -147,6 +147,7 @@ if(GRAFT_BUILD_TESTS)
   find_package(GTest REQUIRED)
   enable_testing()
   add_executable(graft_tests
+    tests/async_hook_test.cpp
     tests/worker_service_test.cpp
     tests/mounted_app_test.cpp
     tests/builder_test.cpp
