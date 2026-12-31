@@ -42,7 +42,14 @@ class HandMadePromiseSource final : public graft::PromiseSource {
   }
 
   void untrack(graft::FetchPromise& promise) override {
-    std::erase(parked_promises_, &promise);
+    // Keep the two parked vectors paired: erase the same index from
+    // both, so parked_urls() never reports cancelled work.
+    const auto iterator = std::find(parked_promises_.begin(), parked_promises_.end(), &promise);
+    if (iterator != parked_promises_.end()) {
+      const std::size_t index = static_cast<std::size_t>(iterator - parked_promises_.begin());
+      parked_promises_.erase(iterator);
+      parked_urls_.erase(parked_urls_.begin() + static_cast<std::ptrdiff_t>(index));
+    }
     ++untracked_count_;
   }
 
@@ -83,6 +90,16 @@ graft::Task<std::string> sync_value() { co_return "sync"; }
 
 graft::Task<std::string> throwing_value() {
   throw std::runtime_error("boom");
+  co_return "";
+}
+
+graft::Task<std::string> empty_message_value() {
+  throw std::runtime_error("");
+  co_return "";
+}
+
+graft::Task<std::string> non_std_exception_value() {
+  throw 42;
   co_return "";
 }
 
@@ -207,6 +224,70 @@ TEST(AsyncHook, ErrorFromNonFetchExceptionIsCaptured) {
   EXPECT_EQ(mounted.html(), "<main><p>'boom'</p></main>");
 }
 
+// Label: behaviour-change — RED on base: empty `what()` was not covered; discriminating: a
+// `std::runtime_error("")` lands in snapshot.error as "unknown error", not as an empty string.
+TEST(AsyncHook, EmptyExceptionMessageUsesUnknownError) {
+  Mounted mounted{suspense(element("i").child(text_node("loading")).build(),
+                         {component_of([] {
+                            const AsyncSnapshot<std::string> snapshot =
+                                use_task([] { return empty_message_value(); }, no_dependencies());
+                            if (snapshot.is_pending()) {
+                              return text_node("pending");
+                            }
+                            if (snapshot.error.has_value()) {
+                              return element("p")
+                                  .child(text_node(snapshot.error.value())).build();
+                            }
+                            return text_node("unexpected");
+                          })})};
+  ASSERT_TRUE(mounted.mount_result.has_value());
+  EXPECT_EQ(mounted.html(), "<main><p>'unknown error'</p></main>");
+}
+
+// Label: behaviour-change — RED on base: `catch (...)` was not covered; discriminating: a
+// non-`std::exception` throw lands in snapshot.error as "unknown error".
+TEST(AsyncHook, NonStdExceptionUsesUnknownError) {
+  Mounted mounted{suspense(element("i").child(text_node("loading")).build(),
+                         {component_of([] {
+                            const AsyncSnapshot<std::string> snapshot =
+                                use_task([] { return non_std_exception_value(); }, no_dependencies());
+                            if (snapshot.is_pending()) {
+                              return text_node("pending");
+                            }
+                            if (snapshot.error.has_value()) {
+                              return element("p")
+                                  .child(text_node(snapshot.error.value())).build();
+                            }
+                            return text_node("unexpected");
+                          })})};
+  ASSERT_TRUE(mounted.mount_result.has_value());
+  EXPECT_EQ(mounted.html(), "<main><p>'unknown error'</p></main>");
+}
+
+// Label: behaviour-change — RED on base: direct non-2xx settle was not covered; discriminating:
+// resolving with status 404 (not reject_last) shows the FetchError text as snapshot.error.
+TEST(AsyncHook, Non2xxStatusShowsFetchError) {
+  HandMadePromiseSource source;
+  set_fetch_promise_source(source);
+  Mounted mounted{suspense(element("i").child(text_node("loading")).build(),
+                         {component_of([&] {
+                            const AsyncSnapshot<std::string> snapshot =
+                                use_task([&] { return fetch_body("/missing"); },
+                                         DependencyList(std::string{"/missing"}));
+                            if (snapshot.is_pending()) {
+                              return text_node("pending");
+                            }
+                            if (snapshot.error.has_value()) {
+                              return element("p")
+                                  .child(text_node(snapshot.error.value())).build();
+                            }
+                            return text_node("unexpected");
+                          })})};
+  ASSERT_TRUE(mounted.mount_result.has_value());
+  source.resolve_last("", 404);
+  EXPECT_EQ(mounted.html(), "<main><p>'fetch failed: status 404 for /missing'</p></main>");
+}
+
 // Label: behaviour-change — RED on base: `use_task`/`AsyncSnapshot` undeclared (compile failure); discriminating: dependency change cancels the old task (`untracked_count() == 1`, only `/new` parked) and the stale result never wins.
 TEST(AsyncHook, DependencyChangeCancelsOldTaskAndIgnoresStaleResult) {
   HandMadePromiseSource source;
@@ -266,20 +347,21 @@ TEST(AsyncHook, SameDependenciesDoNotRestartTask) {
                  DependencyList(std::string{"/stable"}));
     return text_node(snapshot.is_pending() ? "pending" : "done");
   });
-  ASSERT_TRUE(harness.render().has_value());
-  ASSERT_TRUE(harness.scope->pending_work().has_value());
-  EXPECT_FALSE(harness.scope->pending_work()->is_complete());
-  const std::size_t first_pending_id = harness.scope->pending_work()->id();
-  ASSERT_TRUE(harness.render().has_value());
-  // A non-restart render resets ComponentScope::pending_work_ at the pass
-  // start, so this is engaged only if use_task re-suspended the stored work.
-  ASSERT_TRUE(harness.scope->pending_work().has_value());
-  EXPECT_EQ(harness.scope->pending_work()->id(), first_pending_id);
-  EXPECT_FALSE(harness.scope->pending_work()->is_complete());
-  ASSERT_TRUE(harness.render().has_value());
-  ASSERT_TRUE(harness.scope->pending_work().has_value());
-  EXPECT_EQ(harness.scope->pending_work()->id(), first_pending_id);
-  EXPECT_FALSE(harness.scope->pending_work()->is_complete());
+  // Three renders, same assertions on every pass: pending_work is
+  // engaged with the first pending-work id and still incomplete.
+  // A non-restart render resets ComponentScope::pending_work_ at the
+  // pass start, so engagement only holds if use_task re-suspends the
+  // stored work.
+  std::size_t first_pending_id = 0;
+  for (std::size_t render_pass = 0; render_pass < 3; ++render_pass) {
+    ASSERT_TRUE(harness.render().has_value());
+    ASSERT_TRUE(harness.scope->pending_work().has_value());
+    EXPECT_FALSE(harness.scope->pending_work()->is_complete());
+    if (render_pass == 0) {
+      first_pending_id = harness.scope->pending_work()->id();
+    }
+    EXPECT_EQ(harness.scope->pending_work()->id(), first_pending_id);
+  }
   EXPECT_EQ(factory_calls, 1);
   EXPECT_EQ(source.parked_count(), 1u);
 }

@@ -271,6 +271,15 @@ AsyncSnapshot<TaskValueT<std::invoke_result_t<MakeTask>>> use_task(
   std::shared_ptr<TaskSlotState>& state = scope.use_hook<std::shared_ptr<TaskSlotState>>(
       hook_index, [] { return std::make_shared<TaskSlotState>(); });
 
+  // One suspend-if-incomplete path for both the fresh work started
+  // below and the stored work re-suspended on an unchanged render.
+  // Uses the scope captured for this render, not a fresh lookup.
+  const auto suspend_if_incomplete = [&scope](const PendingWork& work) {
+    if (!work.is_complete()) {
+      scope.suspend(work);
+    }
+  };
+
   if (!state->started || state->dependencies != dependencies) {
     if (state->task.has_value()) {
       state->task->cancel();
@@ -293,24 +302,23 @@ AsyncSnapshot<TaskValueT<std::invoke_result_t<MakeTask>>> use_task(
       try {
         locked_state->snapshot.value = locked_state->task->take_result();
       } catch (const std::exception& error) {
-        const std::string message = error.what();
-        locked_state->snapshot.error = message.empty() ? std::string{"unknown error"} : message;
+        locked_state->snapshot.error = error.what();
+        if (locked_state->snapshot.error.has_value() && locked_state->snapshot.error->empty()) {
+          locked_state->snapshot.error = std::string{"unknown error"};
+        }
       } catch (...) {
         locked_state->snapshot.error = std::string{"unknown error"};
       }
       pending_work.complete();
     });
-    if (!pending_work.is_complete()) {
-      ComponentScope::current().suspend(pending_work);
-    }
-    return state->snapshot;
   }
 
+  // Fresh work after a (re)start, or the stored work on an unchanged
+  // render: suspend only while it is incomplete, then return the
+  // stored snapshot. A synchronously completed task falls through
+  // with complete work and is not suspended.
   if (state->pending_work.has_value()) {
-    const PendingWork& stored_pending_work = *state->pending_work;
-    if (!stored_pending_work.is_complete()) {
-      ComponentScope::current().suspend(stored_pending_work);
-    }
+    suspend_if_incomplete(*state->pending_work);
   }
   return state->snapshot;
 }
