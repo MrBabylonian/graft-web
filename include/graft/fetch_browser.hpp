@@ -28,6 +28,10 @@ class BrowserPromiseSource final : public PromiseSource {
                                     std::int32_t status);
   friend void ::graft_fetch_reject(std::int32_t slot, std::int32_t message_handle);
 
+  // Removes and returns the parked promise for slot, or nullptr when
+  // no promise is parked there.
+  FetchPromise* take_slot(int slot);
+
   // Parked promises by slot; a slot is erased before it is settled or
   // failed, and numbering starts at one and never reuses a value.
   std::unordered_map<int, FetchPromise*> slots_;

@@ -89,7 +89,7 @@ FetchResponse FetchPromise::await_resume() {
     throw FetchError("fetch failed: status " + std::to_string(response_->status) +
                      " for " + url_);
   }
-  return *response_;
+  return std::move(*response_);
 }
 
 void FetchPromise::settle(FetchResponse response) {

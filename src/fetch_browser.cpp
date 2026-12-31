@@ -21,11 +21,11 @@ BrowserPromiseSource& browser_source() {
   return source;
 }
 
-// Rebuilds a JS string from the Emval handle passed across the bridge.
-std::string take_emval_string(std::int32_t handle) {
+// Owns an Emval handle passed across the bridge and releases it when
+// the returned value leaves scope.
+emscripten::val take_emval_value(std::int32_t handle) {
   return emscripten::val::take_ownership(
-             reinterpret_cast<emscripten::EM_VAL>(static_cast<uintptr_t>(handle)))
-      .as<std::string>();
+      reinterpret_cast<emscripten::EM_VAL>(static_cast<uintptr_t>(handle)));
 }
 
 }  // namespace
@@ -58,6 +58,16 @@ void BrowserPromiseSource::untrack(FetchPromise& promise) {
   });
 }
 
+FetchPromise* BrowserPromiseSource::take_slot(int slot) {
+  const auto slot_it = slots_.find(slot);
+  if (slot_it == slots_.end()) {
+    return nullptr;
+  }
+  FetchPromise* promise = slot_it->second;
+  slots_.erase(slot_it);
+  return promise;
+}
+
 bool install_browser_fetch() {
   static bool installed = false;
   if (installed) {
@@ -73,37 +83,34 @@ bool install_browser_fetch() {
 extern "C" {
 
 // Called from the async bridge with the slot, the body's Emval handle
-// and the response status. The handle is owned before the slot lookup,
-// so a response for an absent slot releases it and delivers nothing.
+// and the response status. The handle is owned before the slot lookup
+// and released on return; the body is decoded only when the slot exists.
 EMSCRIPTEN_KEEPALIVE
 void graft_fetch_resolve(std::int32_t slot, std::int32_t body_handle, std::int32_t status) {
   graft::run_or_abort([slot, body_handle, status] {
-    std::string body = graft::take_emval_string(body_handle);
-    auto& slots = graft::browser_source().slots_;
-    const auto slot_it = slots.find(slot);
-    if (slot_it == slots.end()) {
+    emscripten::val body_value = graft::take_emval_value(body_handle);
+    graft::FetchPromise* promise = graft::browser_source().take_slot(slot);
+    if (promise == nullptr) {
       return;
     }
-    graft::FetchPromise* promise = slot_it->second;
-    slots.erase(slot_it);
+    std::string body = body_value.as<std::string>();
     promise->settle(graft::FetchResponse{std::move(body), status});
   });
 }
 
 // Called from the async bridge with the slot and the rejection
-// message's Emval handle. The handle is owned before the slot lookup,
-// so a rejection for an absent slot releases it and delivers nothing.
+// message's Emval handle. The handle is owned before the slot lookup
+// and released on return; the message is decoded only when the slot
+// exists.
 EMSCRIPTEN_KEEPALIVE
 void graft_fetch_reject(std::int32_t slot, std::int32_t message_handle) {
   graft::run_or_abort([slot, message_handle] {
-    std::string message = graft::take_emval_string(message_handle);
-    auto& slots = graft::browser_source().slots_;
-    const auto slot_it = slots.find(slot);
-    if (slot_it == slots.end()) {
+    emscripten::val message_value = graft::take_emval_value(message_handle);
+    graft::FetchPromise* promise = graft::browser_source().take_slot(slot);
+    if (promise == nullptr) {
       return;
     }
-    graft::FetchPromise* promise = slot_it->second;
-    slots.erase(slot_it);
+    std::string message = message_value.as<std::string>();
     promise->fail(std::move(message));
   });
 }

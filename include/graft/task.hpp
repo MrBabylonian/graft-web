@@ -140,9 +140,6 @@ Result Task<Result>::take_result() {
   if (promise.result_taken_) {
     throw std::logic_error("Task result already taken");
   }
-  if (!promise.result_) {
-    throw std::logic_error("Task completed without a result");
-  }
   Result result = std::move(*promise.result_);
   promise.result_taken_ = true;
   return result;
@@ -154,7 +151,7 @@ std::coroutine_handle<> Task<Result>::FinalAwaiter::await_suspend(
   Promise& promise = handle.promise();
   std::function<void()> callback;
   try {
-    callback = promise.on_complete_;
+    callback = std::move(promise.on_complete_);
     promise.on_complete_ = {};
   } catch (...) {
     promise.on_complete_ = {};
@@ -318,7 +315,7 @@ inline std::coroutine_handle<> Task<void>::FinalAwaiter::await_suspend(
   Promise& promise = handle.promise();
   std::function<void()> callback;
   try {
-    callback = promise.on_complete_;
+    callback = std::move(promise.on_complete_);
     promise.on_complete_ = {};
   } catch (...) {
     promise.on_complete_ = {};

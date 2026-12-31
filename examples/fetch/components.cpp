@@ -33,6 +33,11 @@ Node fetch_app() {
   State<int> request_id = use_state<int>(0);
   Ref<EffectState> holder = use_ref<EffectState>([] { return EffectState{}; });
 
+  const auto select_request = [request_id, output](int id) {
+    request_id.set(id);
+    output.set("loading");
+  };
+
   use_effect(
       [holder, output, request_id]() -> EffectBody {
         // Factory only: capture this render's values. No Task is
@@ -69,17 +74,14 @@ Node fetch_app() {
   return @markup{
     <div id="fetch-root">
       <p id="fetch-output">{graft::text_node(output.get())}</p>
-      <button id="load-ok" type="button" on:click={[request_id, output] {
-        request_id.set(0);
-        output.set("loading");
+      <button id="load-ok" type="button" on:click={[select_request] {
+        select_request(0);
       }}>load ok</button>
-      <button id="load-slow" type="button" on:click={[request_id, output] {
-        request_id.set(1);
-        output.set("loading");
+      <button id="load-slow" type="button" on:click={[select_request] {
+        select_request(1);
       }}>load slow</button>
-      <button id="load-missing" type="button" on:click={[request_id, output] {
-        request_id.set(2);
-        output.set("loading");
+      <button id="load-missing" type="button" on:click={[select_request] {
+        select_request(2);
       }}>load missing</button>
     </div>
   };

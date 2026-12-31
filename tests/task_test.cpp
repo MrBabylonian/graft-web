@@ -1,9 +1,6 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <coroutine>
-#include <exception>
-#include <memory>
 #include <stdexcept>
 #include <string>
 #include <utility>

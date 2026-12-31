@@ -14,37 +14,52 @@
 class HandMadePromiseSource final : public graft::PromiseSource {
  public:
   void track(std::string_view url, graft::FetchPromise& promise) override {
-    parked_urls_.emplace_back(url);
-    parked_promises_.push_back(&promise);
+    parked_.push_back(ParkedPromise{std::string{url}, &promise});
   }
 
   void untrack(graft::FetchPromise& promise) override {
-    std::erase(parked_promises_, &promise);
+    std::erase_if(parked_, [&promise](const ParkedPromise& parked_entry) {
+      return parked_entry.promise == &promise;
+    });
     ++untracked_count_;
   }
 
   void resolve_last(const std::string& body, int status = 200) {
-    parked_promises_.back()->settle(graft::FetchResponse{body, status});
-    parked_promises_.pop_back();
+    parked_.back().promise->settle(graft::FetchResponse{body, status});
+    parked_.pop_back();
   }
 
   void reject_last(const std::string& message) {
-    parked_promises_.back()->fail(message);
-    parked_promises_.pop_back();
+    parked_.back().promise->fail(message);
+    parked_.pop_back();
   }
 
-  [[nodiscard]] std::size_t parked_count() const noexcept { return parked_promises_.size(); }
-  [[nodiscard]] const std::vector<std::string>& parked_urls() const noexcept {
-    return parked_urls_;
+  [[nodiscard]] std::size_t parked_count() const noexcept { return parked_.size(); }
+  [[nodiscard]] std::vector<std::string> parked_urls() const {
+    std::vector<std::string> urls;
+    urls.reserve(parked_.size());
+    for (const ParkedPromise& parked_entry : parked_) {
+      urls.push_back(parked_entry.url);
+    }
+    return urls;
   }
-  [[nodiscard]] std::vector<graft::FetchPromise*>& promises() noexcept {
-    return parked_promises_;
+  [[nodiscard]] std::vector<graft::FetchPromise*> promises() const {
+    std::vector<graft::FetchPromise*> parked_promises;
+    parked_promises.reserve(parked_.size());
+    for (const ParkedPromise& parked_entry : parked_) {
+      parked_promises.push_back(parked_entry.promise);
+    }
+    return parked_promises;
   }
   [[nodiscard]] int untracked_count() const noexcept { return untracked_count_; }
 
  private:
-  std::vector<std::string> parked_urls_;
-  std::vector<graft::FetchPromise*> parked_promises_;
+  struct ParkedPromise {
+    std::string url;
+    graft::FetchPromise* promise;
+  };
+
+  std::vector<ParkedPromise> parked_;
   int untracked_count_{0};
 };
 
@@ -91,12 +106,6 @@ graft::Task<void> fetch_and_record(std::string url, bool& after_await, bool& don
 }
 
 graft::Task<void> first_fetch(std::string url, bool& done_out) {
-  co_await graft::fetch(std::move(url));
-  done_out = true;
-  co_return;
-}
-
-graft::Task<void> second_fetch(std::string url, bool& done_out) {
   co_await graft::fetch(std::move(url));
   done_out = true;
   co_return;
@@ -211,7 +220,7 @@ TEST(FetchTest, MultipleFetchesParkIndependently) {
   bool second_done = false;
 
   auto first = first_fetch("/first", first_done);
-  auto second = second_fetch("/second", second_done);
+  auto second = first_fetch("/second", second_done);
   first.start();
   second.start();
 

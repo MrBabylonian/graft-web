@@ -80,6 +80,10 @@ function(graft_add_transpiled_browser_module module_name component_source main_s
     DEPENDS graft-transpile "${component_source}"
     COMMENT "Transpiling ${component_source}")
   graft_add_browser_module(${module_name} "${generated_source}" "${main_source}")
+  # The generated copy is compiled from the build directory, so sibling
+  # headers next to the original component source need their own path.
+  get_filename_component(component_dir "${component_source}" DIRECTORY)
+  target_include_directories(${module_name} PRIVATE "${component_dir}")
 endfunction()
 
 if(GRAFT_ENABLE_EMBIND)
@@ -136,8 +140,6 @@ if(GRAFT_ENABLE_EMBIND)
     graft_add_transpiled_browser_module(fetch_example
       "${CMAKE_CURRENT_SOURCE_DIR}/examples/fetch/components.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/examples/fetch/main.cpp")
-    target_include_directories(fetch_example PRIVATE
-      "${CMAKE_CURRENT_SOURCE_DIR}/examples/fetch")
   endif()
 endif()
 
