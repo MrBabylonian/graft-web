@@ -130,6 +130,14 @@ if(GRAFT_ENABLE_EMBIND)
     graft_add_browser_module(router_example
       "${CMAKE_CURRENT_SOURCE_DIR}/examples/router/components.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/examples/router/main.cpp")
+
+    # The fetch example: an effect starts a fetch task and cancels it
+    # when the request changes.
+    graft_add_transpiled_browser_module(fetch_example
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/fetch/components.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/fetch/main.cpp")
+    target_include_directories(fetch_example PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/fetch")
   endif()
 endif()
 
