@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "graft/failure_reporter.hpp"
 
@@ -72,11 +73,12 @@ bool install_browser_fetch() {
 extern "C" {
 
 // Called from the async bridge with the slot, the body's Emval handle
-// and the response status. An unknown slot does nothing, so a response
-// that arrives after cancellation is dropped.
+// and the response status. The handle is owned before the slot lookup,
+// so a response for an absent slot releases it and delivers nothing.
 EMSCRIPTEN_KEEPALIVE
 void graft_fetch_resolve(std::int32_t slot, std::int32_t body_handle, std::int32_t status) {
   graft::run_or_abort([slot, body_handle, status] {
+    std::string body = graft::take_emval_string(body_handle);
     auto& slots = graft::browser_source().slots_;
     const auto slot_it = slots.find(slot);
     if (slot_it == slots.end()) {
@@ -84,15 +86,17 @@ void graft_fetch_resolve(std::int32_t slot, std::int32_t body_handle, std::int32
     }
     graft::FetchPromise* promise = slot_it->second;
     slots.erase(slot_it);
-    promise->settle(graft::FetchResponse{graft::take_emval_string(body_handle), status});
+    promise->settle(graft::FetchResponse{std::move(body), status});
   });
 }
 
 // Called from the async bridge with the slot and the rejection
-// message's Emval handle. An unknown slot does nothing.
+// message's Emval handle. The handle is owned before the slot lookup,
+// so a rejection for an absent slot releases it and delivers nothing.
 EMSCRIPTEN_KEEPALIVE
 void graft_fetch_reject(std::int32_t slot, std::int32_t message_handle) {
   graft::run_or_abort([slot, message_handle] {
+    std::string message = graft::take_emval_string(message_handle);
     auto& slots = graft::browser_source().slots_;
     const auto slot_it = slots.find(slot);
     if (slot_it == slots.end()) {
@@ -100,7 +104,7 @@ void graft_fetch_reject(std::int32_t slot, std::int32_t message_handle) {
     }
     graft::FetchPromise* promise = slot_it->second;
     slots.erase(slot_it);
-    promise->fail(graft::take_emval_string(message_handle));
+    promise->fail(std::move(message));
   });
 }
 

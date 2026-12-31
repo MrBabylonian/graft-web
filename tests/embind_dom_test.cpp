@@ -44,12 +44,15 @@ static void publish(const std::string& text) {
   } while (0)
 
 int main() {
+  // Nothing installs a source before main runs, so this first call
+  // returns true and installs the one browser source.
+  CHECK(graft::install_browser_fetch());
+
   BrowserDom dom;
 
-  // BrowserDom construction already installed the fetch source, so
-  // both calls return false: the same source stays installed and is
-  // not replaced. (A first-ever install would return true; that case
-  // is not reachable here because construction installs first.)
+  // BrowserDom construction calls install_browser_fetch() too and
+  // ignores its return, so both calls return false: the same source
+  // stays installed and is not replaced.
   CHECK(!graft::install_browser_fetch());
   CHECK(!graft::install_browser_fetch());
 
