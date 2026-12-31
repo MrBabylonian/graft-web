@@ -118,6 +118,14 @@ if(GRAFT_ENABLE_EMBIND)
       "${CMAKE_CURRENT_SOURCE_DIR}/examples/event_data/components.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/examples/event_data/main.cpp")
 
+    # The directives example: conditionals, loops, fragments, portals,
+    # suspense and element refs in one @markup block.
+    graft_add_transpiled_browser_module(directives_example
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/directives/components.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/directives/main.cpp")
+    target_include_directories(directives_example PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/directives")
+
     # The hydration example: server-renders in wasm, lets the browser
     # parse the markup, then hydrates it.
     graft_add_browser_module(hydration_example examples/hydration/main.cpp)
