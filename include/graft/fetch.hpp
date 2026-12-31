@@ -27,6 +27,11 @@ class PromiseSource {
   // the promise and settles it whenever the underlying promise
   // resolves or rejects.
   virtual void track(std::string_view url, class FetchPromise& promise) = 0;
+
+  // Called when a promise is destroyed before it settled: a source
+  // that stored its address drops it. A source that never stores a
+  // pointer leaves this no-op.
+  virtual void untrack(class FetchPromise& promise) {}
 };
 
 // Thrown at a `co_await graft::fetch(...)` site when the browser
@@ -47,16 +52,17 @@ class FetchError final : public std::exception {
 // hook: the value becomes the co_await result, rejection throws at
 // the co_await site.
 //
-// Cancellation contract for use_effect: the effect cleanup calls
-// cancel() when the dependency changes before the promise settles.
-// The parked frame is resumed to its final suspend point (so the
-// task owning it still destroys it exactly once) and any later
-// settle()/fail() is a no-op, so a stale response never runs past
-// the cancelled co_await. The host may keep the underlying request
+// Cancellation contract for use_effect: the effect cleanup cancels
+// the Task that owns the fetch frame. Cancelling destroys the
+// suspended frame; ~FetchPromise() untracks the promise through the
+// installed PromiseSource while the frame is still alive, so a later
+// settle()/fail() is a no-op and a stale response never runs past the
+// cancelled co_await. The host may keep the underlying request
 // running; only the delivery is dropped.
 class FetchPromise {
  public:
   FetchPromise(PromiseSource& source, std::string url);
+  ~FetchPromise();
 
   bool await_ready() const noexcept;
   std::coroutine_handle<> await_suspend(std::coroutine_handle<> continuation) noexcept;
@@ -64,11 +70,6 @@ class FetchPromise {
 
   void settle(FetchResponse response);
   void fail(std::string message);
-
-  // Cancels the parked fetch: destroys the suspended frame and
-  // marks the promise settled so a late settle()/fail() does nothing.
-  // Safe to call before pending work (no frame yet) and more than once.
-  void cancel();
 
   [[nodiscard]] std::coroutine_handle<> continuation() const noexcept { return continuation_; }
 
@@ -81,7 +82,7 @@ class FetchPromise {
   std::optional<FetchResponse> response_;
   std::optional<std::string> error_message_;
   bool settled_{false};
-  bool suspended_{false};
+  bool untracked_{false};
 };
 
 // Starts a fetch for `url`. Awaiting it suspends the current

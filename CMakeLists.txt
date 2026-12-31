@@ -153,6 +153,7 @@ if(GRAFT_BUILD_TESTS)
     tests/runtime_test.cpp
     tests/server_renderer_test.cpp
     tests/suspense_test.cpp
+    tests/task_test.cpp
     tests/transpiler_test.cpp)
   target_link_libraries(graft_tests PRIVATE graft_transpile_core GTest::gtest_main)
   add_test(NAME graft_tests COMMAND graft_tests)
