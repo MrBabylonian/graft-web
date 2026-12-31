@@ -92,6 +92,25 @@ if(GRAFT_ENABLE_EMBIND)
     # Embind's val/emval runtime lives in this system library.
     target_link_options(graft_embind_dom PUBLIC "SHELL:-lembind")
 
+    # Browser worker transport and the worker module entry point; only
+    # wasm builds see these files.
+    add_library(graft_embind_worker src/worker_browser.cpp)
+    target_link_libraries(graft_embind_worker PUBLIC graft)
+    target_link_options(graft_embind_worker PUBLIC "SHELL:-lembind")
+
+    function(graft_add_worker_module module_name)
+      add_executable(${module_name} ${ARGN})
+      target_link_libraries(${module_name} PRIVATE graft_embind_worker)
+      set_target_properties(${module_name} PROPERTIES
+        OUTPUT_NAME ${module_name}
+        SUFFIX ".mjs")
+      target_link_options(${module_name} PRIVATE
+        "SHELL:-sUSE_PTHREADS=0"
+        "SHELL:-sMODULARIZE=1"
+        "SHELL:-sEXPORT_ES6=1"
+        "SHELL:-sEXPORTED_RUNTIME_METHODS=callMain")
+    endfunction()
+
     # The Embind Dom test is a wasm module loaded by a real browser
     # (Playwright/Chromium); Emscripten's node shell has no DOM.
     graft_add_browser_module(embind_dom_test tests/embind_dom_test.cpp)
