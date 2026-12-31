@@ -145,6 +145,11 @@ if(GRAFT_ENABLE_EMBIND)
       "${CMAKE_CURRENT_SOURCE_DIR}/examples/directives/components.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/examples/directives/main.cpp")
 
+    # The passive listeners example: builder-API only (element().event
+    # with the passive flag, portal()), so a plain browser module.
+    graft_add_browser_module(passive_listeners_example
+      examples/passive_listeners/main.cpp)
+
     # The hydration example: server-renders in wasm, lets the browser
     # parse the markup, then hydrates it.
     graft_add_browser_module(hydration_example examples/hydration/main.cpp)

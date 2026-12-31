@@ -139,6 +139,10 @@ bool is_javascript_object(const val& value) {
   return !value.isNull() && value.typeOf().as<std::string>() == "object";
 }
 
+bool has_live_handler(const val& handler) {
+  return !handler.isUndefined() && !handler.isNull();
+}
+
 std::vector<std::string> read_file_names(const val& target) {
   const val files = target["files"];
   if (!is_javascript_object(files)) {
@@ -298,6 +302,13 @@ std::expected<emscripten::val, DomError> BrowserDom::node(DomNodeId id) const {
     return std::unexpected(DomError{DomErrorKind::NodeNotFound, "unknown node id"});
   }
   return registry_[id.value];
+}
+
+void BrowserDom::detach_listener(const emscripten::val& target, const std::string& event_name,
+                                 const emscripten::val& handler) {
+  if (has_live_handler(handler)) {
+    target.call<void>("removeEventListener", event_name, handler, true);
+  }
 }
 
 DomNodeId BrowserDom::register_node(emscripten::val node) const {
@@ -480,7 +491,8 @@ std::expected<std::optional<NodeIdentity>, DomError> BrowserDom::node_identity(
 
 std::expected<void, DomError> BrowserDom::set_event_listener(DomNodeId node_id,
                                                              std::string_view event_name,
-                                                             DomEventListener listener) {
+                                                             DomEventListener listener,
+                                                             bool passive) {
   auto target = node(node_id);
   if (!target) return std::unexpected(target.error());
 
@@ -490,9 +502,7 @@ std::expected<void, DomError> BrowserDom::set_event_listener(DomNodeId node_id,
   // Replacement: detach the previous JS handler before parking a
   // new one, mirroring the Dom contract that set_event_listener
   // replaces any listener already attached for the type.
-  if (!attached.handler.isUndefined() && !attached.handler.isNull()) {
-    target->call<void>("removeEventListener", event_name_str, attached.handler, true);
-  }
+  detach_listener(*target, event_name_str, attached.handler);
 
   // The listener is told every node from the event target upwards
   // that carries one of this dom's identities (the attribute holds
@@ -532,7 +542,8 @@ std::expected<void, DomError> BrowserDom::set_event_listener(DomNodeId node_id,
 
   // Reuse the previous slot so the parked JS function name stays
   // stable across replacements; the table entry is overwritten in
-  // place. A fresh slot is allocated only on first attach, and the
+  // place. A fresh slot is allocated when there is no live parked
+  // slot (first attach, or after removal erased the entry); the
   // table is shared by every dom, so its size numbers them.
   auto& table = listener_table();
   std::int32_t slot;
@@ -560,10 +571,36 @@ std::expected<void, DomError> BrowserDom::set_event_listener(DomNodeId node_id,
   const std::string parked_name = "__graft_listener_fn_" + std::to_string(slot);
   val handler = val::global(parked_name.c_str());
   attached.handler = handler;
+  attached.passive = passive;
   // The handle is all that needs the function from here on.
   global().delete_(parked_name);
-  target->call<void>(
-      "addEventListener", event_name_str, handler, true);
+  emscripten::val options = emscripten::val::global("Object").new_();
+  options.set("capture", true);
+  options.set("passive", passive);
+  target->call<void>("addEventListener", event_name_str, handler, options);
+  return {};
+}
+
+std::expected<void, DomError> BrowserDom::remove_event_listener(DomNodeId node_id,
+                                                                std::string_view event_name) {
+  auto target = node(node_id);
+  if (!target) return std::unexpected(target.error());
+
+  const std::string event_name_str{event_name};
+  const auto node_iterator = attached_listeners_.find(node_id);
+  if (node_iterator == attached_listeners_.end()) {
+    return {};
+  }
+  const auto listener_iterator = node_iterator->second.find(event_name_str);
+  if (listener_iterator == node_iterator->second.end()) {
+    return {};
+  }
+  AttachedListener& attached = listener_iterator->second;
+  detach_listener(*target, event_name_str, attached.handler);
+  node_iterator->second.erase(listener_iterator);
+  if (node_iterator->second.empty()) {
+    attached_listeners_.erase(node_iterator);
+  }
   return {};
 }
 

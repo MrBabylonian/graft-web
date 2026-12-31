@@ -711,6 +711,47 @@ int main() {
   // Removing a node that is not there is an error, not a JS throw.
   CHECK(!dom.remove_child(*outer, *field).has_value());
 
+  // EmbindDom.PassiveWheelListenerDoesNotCancelDefault: a passive
+  // listener cannot cancel the default, a non-passive one can.
+  // dispatchEvent returns false exactly when the default was
+  // canceled.
+  auto passive_root = dom.create_element("div", std::nullopt);
+  auto nonpassive_root = dom.create_element("div", std::nullopt);
+  CHECK(passive_root.has_value() && nonpassive_root.has_value());
+  int passive_fired = 0;
+  int nonpassive_fired = 0;
+  CHECK(dom.set_event_listener(
+            *passive_root, "wheel",
+            [&passive_fired](const std::vector<DomNodeId>&, EventData) {
+              ++passive_fired;
+              return EventOutcome{.prevents_default = true};
+            },
+            true)
+            .has_value());
+  CHECK(dom.set_event_listener(
+            *nonpassive_root, "wheel",
+            [&nonpassive_fired](const std::vector<DomNodeId>&, EventData) {
+              ++nonpassive_fired;
+              return EventOutcome{.prevents_default = true};
+            },
+            false)
+            .has_value());
+  // The WheelEvent constructor takes an options object; build it
+  // with cancelable and bubbles set so preventDefault is in play.
+  auto cancelable_wheel = []() {
+    val options = val::object();
+    options.set("cancelable", true);
+    options.set("bubbles", true);
+    return val::global("WheelEvent").new_(std::string{"wheel"}, options);
+  };
+  CHECK(dom.node_val(*passive_root).call<bool>("dispatchEvent", cancelable_wheel()));
+  CHECK(passive_fired == 1);
+  CHECK(!dom.node_val(*nonpassive_root).call<bool>("dispatchEvent", cancelable_wheel()));
+  CHECK(nonpassive_fired == 1);
+  CHECK(dom.remove_event_listener(*nonpassive_root, "wheel").has_value());
+  CHECK(dom.node_val(*nonpassive_root).call<bool>("dispatchEvent", cancelable_wheel()));
+  CHECK(nonpassive_fired == 1);
+
   publish(failure_.empty() ? "embind_dom_test: PASS" : failure_);
   return failure_.empty() ? 0 : 1;
 }
