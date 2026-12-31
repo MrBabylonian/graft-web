@@ -542,7 +542,8 @@ std::expected<void, DomError> BrowserDom::set_event_listener(DomNodeId node_id,
 
   // Reuse the previous slot so the parked JS function name stays
   // stable across replacements; the table entry is overwritten in
-  // place. A fresh slot is allocated only on first attach, and the
+  // place. A fresh slot is allocated when there is no live parked
+  // slot (first attach, or after removal erased the entry); the
   // table is shared by every dom, so its size numbers them.
   auto& table = listener_table();
   std::int32_t slot;
