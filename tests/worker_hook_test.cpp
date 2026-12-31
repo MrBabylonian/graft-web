@@ -220,13 +220,15 @@ TEST(WorkerHook, DecodeFailureReportsAndDoesNotInvokeCallback) {
   graft::set_failure_callback([&reported](const graft::Failure& failure) {
     reported.push_back(failure);
   });
+  struct FailureCallbackReset {
+    ~FailureCallbackReset() { graft::reset_failure_callback(); }
+  } failure_callback_reset;
   fake->workers()[0]->push_output(graft::Envelope{1, "{\"wrong\":1}", 0, 0});
   EXPECT_EQ(callback_count, 0);
   EXPECT_EQ(render_count, renders_before);
   ASSERT_EQ(reported.size(), 1u);
   EXPECT_FALSE(reported[0].is_fatal);
   EXPECT_EQ(reported[0].message, "worker message decode failed: {\"wrong\":1}");
-  graft::reset_failure_callback();
 }
 
 // Label: behaviour-change — RED on base: `use_worker` undeclared (compile failure); discriminating: a pushed `Pong` rerenders exactly once after `run_pending()`.

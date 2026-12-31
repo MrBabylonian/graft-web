@@ -306,7 +306,7 @@ struct WorkerClientCacheEntry {
 template <typename Service>
 std::unordered_map<WorkerClientCacheKey<Service>, WorkerClientCacheEntry<Service>,
                    WorkerClientCacheKeyHash<Service>>&
-worker_client_cache() {
+access_worker_client_cache() {
   static std::unordered_map<WorkerClientCacheKey<Service>, WorkerClientCacheEntry<Service>,
                             WorkerClientCacheKeyHash<Service>>
       cache;
@@ -316,7 +316,7 @@ worker_client_cache() {
 template <typename Service, typename... MessageTypes>
 std::pair<std::shared_ptr<WorkerClient<Service>>, std::shared_ptr<WorkerHookDispatch<Service>>>
 acquire_worker_client(const std::shared_ptr<WorkerTransport>& transport, WorkerSharing sharing) {
-  auto& cache = worker_client_cache<Service>();
+  auto& cache = access_worker_client_cache<Service>();
   const WorkerClientCacheKey<Service> key{.transport = transport.get(),
                                           .service_type = typeid(Service),
                                           .sharing = sharing};
