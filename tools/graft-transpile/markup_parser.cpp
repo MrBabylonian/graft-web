@@ -69,6 +69,18 @@ struct HeaderSegment {
   std::size_t offset{0};
 };
 
+HeaderSegment trim_header_segment(std::string_view header, std::size_t start, std::size_t end) {
+  std::size_t first = start;
+  while (first < end && is_whitespace(header[first])) {
+    ++first;
+  }
+  std::size_t last = end;
+  while (last > first && is_whitespace(header[last - 1])) {
+    --last;
+  }
+  return HeaderSegment{header.substr(first, last - first), first};
+}
+
 bool is_argument_name(std::string_view name) {
   if (name.empty() || !is_name_start(name.front())) {
     return false;
@@ -77,8 +89,28 @@ bool is_argument_name(std::string_view name) {
                      [](char character) { return is_directive_character(character); });
 }
 
-// Splits the header of a named-argument directive at top-level commas,
-// treating nested (), [], {}, quoted literals and comments as opaque.
+// True when header from position begins an identifier followed by '='.
+bool is_named_argument_start(std::string_view header, std::size_t position) {
+  std::size_t index = position;
+  while (index < header.size() && is_whitespace(header[index])) {
+    ++index;
+  }
+  if (index >= header.size() || !is_name_start(header[index])) {
+    return false;
+  }
+  while (index < header.size() && is_directive_character(header[index])) {
+    ++index;
+  }
+  while (index < header.size() && is_whitespace(header[index])) {
+    ++index;
+  }
+  return index < header.size() && header[index] == '=';
+}
+
+// Splits the header of a named-argument directive at top-level commas
+// that introduce another `name =` argument. Nested (), [], {}, quoted
+// literals and comments are opaque, so template commas such as
+// std::pair<int, int>{} stay inside the value.
 std::vector<HeaderSegment> split_header_arguments(std::string_view header) {
   std::vector<HeaderSegment> segments;
   if (header.empty()) {
@@ -129,14 +161,14 @@ std::vector<HeaderSegment> split_header_arguments(std::string_view header) {
       ++brace_depth;
     } else if (current == '}') {
       --brace_depth;
-    } else if (current == ',' && paren_depth == 0 && bracket_depth == 0 && brace_depth == 0) {
-      segments.push_back(
-          HeaderSegment{header.substr(segment_start, index - segment_start), segment_start});
+    } else if (current == ',' && paren_depth == 0 && bracket_depth == 0 && brace_depth == 0 &&
+               is_named_argument_start(header, index + 1)) {
+      segments.push_back(trim_header_segment(header, segment_start, index));
       segment_start = index + 1;
     }
     ++index;
   }
-  segments.push_back(HeaderSegment{header.substr(segment_start), segment_start});
+  segments.push_back(trim_header_segment(header, segment_start, header.size()));
   return segments;
 }
 
@@ -470,7 +502,7 @@ std::expected<std::string, TranspileError> MarkupParser::parse_named_directive_a
   std::string argument_value;
   bool argument_seen = false;
   for (const HeaderSegment& segment : split_header_arguments(*header)) {
-    const std::string_view text = trim(segment.text);
+    const std::string_view text = segment.text;
     const std::size_t segment_position = content_start + segment.offset;
     const std::size_t equals = text.find('=');
     if (equals == std::string_view::npos) {
@@ -479,7 +511,7 @@ std::expected<std::string, TranspileError> MarkupParser::parse_named_directive_a
     }
     const std::string_view name = trim(text.substr(0, equals));
     const std::string_view value = trim(text.substr(equals + 1));
-    if (name.empty() || value.empty() || !is_argument_name(name)) {
+    if (name.empty() || value.empty() || !is_argument_name(name) || value.front() == '=') {
       return make_error(TranspileErrorKind::UnexpectedToken, segment_position,
                         "expected a named argument after " + directive_label);
     }
