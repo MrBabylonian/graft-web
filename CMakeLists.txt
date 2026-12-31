@@ -87,7 +87,7 @@ if(GRAFT_ENABLE_EMBIND)
     message(WARNING "GRAFT_ENABLE_EMBIND is set but the target is not Emscripten; "
                     "the Embind Dom implementation is not built")
   else()
-    add_library(graft_embind_dom src/embind_dom.cpp)
+    add_library(graft_embind_dom src/embind_dom.cpp src/fetch_browser.cpp)
     target_link_libraries(graft_embind_dom PUBLIC graft)
     # Embind's val/emval runtime lives in this system library.
     target_link_options(graft_embind_dom PUBLIC "SHELL:-lembind")

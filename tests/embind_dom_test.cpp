@@ -12,6 +12,7 @@
 
 #include "graft/dom.hpp"
 #include "graft/embind_dom.hpp"
+#include "graft/fetch_browser.hpp"
 
 using namespace graft;
 using emscripten::val;
@@ -44,6 +45,13 @@ static void publish(const std::string& text) {
 
 int main() {
   BrowserDom dom;
+
+  // BrowserDom construction already installed the fetch source, so
+  // both calls return false: the same source stays installed and is
+  // not replaced. (A first-ever install would return true; that case
+  // is not reachable here because construction installs first.)
+  CHECK(!graft::install_browser_fetch());
+  CHECK(!graft::install_browser_fetch());
 
   // Element creation with and without namespace.
   auto div = dom.create_element("div", std::nullopt);
