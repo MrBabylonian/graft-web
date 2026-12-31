@@ -140,6 +140,12 @@ if(GRAFT_ENABLE_EMBIND)
     graft_add_transpiled_browser_module(fetch_example
       "${CMAKE_CURRENT_SOURCE_DIR}/examples/fetch/components.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/examples/fetch/main.cpp")
+
+    # The async example: use_task over fetch inside one Suspense
+    # boundary, with the mode driving the dependency.
+    graft_add_transpiled_browser_module(async_example
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/async/components.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/async/main.cpp")
   endif()
 endif()
 
