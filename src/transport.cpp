@@ -1,19 +1,19 @@
 #include "graft/transport.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <utility>
+#include <vector>
 
 namespace graft {
 namespace detail {
 
 void send_over_connection(ClientSharedState& shared, Envelope envelope) {
   auto connection_it = shared.connections.find(envelope.connection_id);
-  if (connection_it == shared.connections.end()) {
+  if (connection_it == shared.connections.end() || !connection_it->second) {
     return;
   }
-  if (connection_it->second->on_output) {
-    connection_it->second->on_output(std::move(envelope));
-  }
+  connection_it->second->send(std::move(envelope));
 }
 
 std::uint64_t ensure_client_connection(ClientSharedState& shared, std::uint64_t client_id) {
@@ -56,21 +56,33 @@ void route_worker_output(ClientSharedState& shared, Envelope output) {
   if (!shared.on_output) {
     return;
   }
-  if (output.connection_id == 0) {
-    // Broadcast: every live client receives it.
-    for (const auto& [client_id, connection_id] : shared.client_connection) {
-      (void)connection_id;
-      shared.on_output(client_id, output);
+  if (output.client_id != 0) {
+    auto client_it = shared.client_connection.find(output.client_id);
+    if (client_it == shared.client_connection.end()) {
+      return;
     }
+    if (output.connection_id != 0 && output.connection_id != client_it->second) {
+      return;
+    }
+    shared.on_output(output.client_id, std::move(output));
     return;
   }
-  auto client_it = std::ranges::find_if(
-      shared.client_connection,
-      [connection_id = output.connection_id](const auto& entry) {
-        return entry.second == connection_id;
-      });
-  if (client_it != shared.client_connection.end()) {
-    shared.on_output(client_it->first, output);
+  if (output.connection_id != 0) {
+    return;
+  }
+  // Broadcast: snapshot the live client ids first, then re-check each
+  // one before delivery so a listener disconnecting a client mid-broadcast
+  // does not deliver to it.
+  std::vector<std::uint64_t> live_client_ids;
+  live_client_ids.reserve(shared.client_connection.size());
+  for (const auto& entry : shared.client_connection) {
+    live_client_ids.push_back(entry.first);
+  }
+  for (const std::uint64_t client_id : live_client_ids) {
+    if (shared.client_connection.find(client_id) == shared.client_connection.end()) {
+      continue;
+    }
+    shared.on_output(client_id, output);
   }
 }
 

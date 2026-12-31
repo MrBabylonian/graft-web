@@ -31,6 +31,10 @@ class FailureReporter {
   // Replaces the callback, and keeps install_default from replacing it.
   void set_callback(FailureCallback callback);
 
+  // Clears the installed callback back to none; report() then falls back
+  // to the default report. The terminate handler stays installed.
+  void reset() noexcept;
+
   // Makes this object's handler the process terminate handler, and
   // sets the default callback unless a callback is already set. Mounting an
   // app calls it on the shared instance.
@@ -74,5 +78,9 @@ void run_or_abort(Work&& work) {
 // Reports fatal failures through callback instead of the default callback,
 // including for apps mounted afterwards.
 void set_failure_callback(FailureCallback callback);
+
+// Clears a callback installed by set_failure_callback, restoring the
+// default report.
+void reset_failure_callback();
 
 }  // namespace graft
