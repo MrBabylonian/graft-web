@@ -10,6 +10,7 @@
 
 #include "graft/worker_service.hpp"
 #include "graft/error.hpp"
+#include "graft/failure_reporter.hpp"
 #include "graft/transport.hpp"
 
 namespace graft {
@@ -29,19 +30,27 @@ class WorkerHost {
   // boundary. Build both through WorkerClient's codec machinery.
   WorkerHost(detail::VariantDecoder<Message> decoder, Service service,
               std::function<void(Envelope output)> push_output)
-      : decoder_(std::move(decoder)), service_(std::move(service)), push_output_(std::move(push_output)) {}
+      : decoder_(std::move(decoder)), service_(std::move(service)), push_output_(std::move(push_output)) {
+    if constexpr (requires(Service& service, std::function<void(Envelope)> sink) {
+                    service.set_output_sink(std::move(sink));
+                  }) {
+      service_.set_output_sink(push_output_);
+    }
+  }
 
   // One inbound envelope from the transport. Messages reach update
-  // in arrival order; a decode failure is reported through the sink
-  // and never dropped silently.
-  void accept(const Envelope& envelope) {
+  // in arrival order; a decode failure is reported once and returned
+  // to the caller, never echoed back as output.
+  std::expected<void, DecodeError> accept(const Envelope& envelope) {
     auto message = decoder_(envelope);
     if (!message.has_value()) {
-      push_output_(Envelope{envelope.variant_index, envelope.payload, envelope.connection_id,
-                             envelope.client_id});
-      return;
+      const DecodeError error = message.error();
+      FailureReporter::shared().report_recoverable("worker message decode failed: " +
+                                                   error.payload());
+      return std::unexpected(error);
     }
     service_.update(message.value());
+    return {};
   }
 
   // The worker service pushes results back through this: the payload is the

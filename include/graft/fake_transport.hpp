@@ -55,15 +55,15 @@ class FakeWorkerTransport : public WorkerTransport {
       return nullptr;
     }
     auto worker = builder_it->second(
-        [this, service_type, sharing, &shared_routing = routing_](Envelope output) {
-          if (shared_routing) {
-            graft::detail::route_worker_output(*shared_routing, output);
+        [this, service_type, sharing, on_output = std::move(on_output)](Envelope output) {
+          if (on_output) {
+            on_output(output);
           }
           outputs_.push_back(FakeWorkerOutput{service_type, sharing, output});
         });
     auto connection = std::make_unique<WorkerConnection>();
     auto* raw = worker.get();
-    connection->on_output = [raw](Envelope envelope) {
+    connection->send = [raw](Envelope envelope) {
       raw->received.push_back(std::move(envelope));
       if (raw->push_output) {
         raw->push_output(std::move(envelope));
@@ -72,10 +72,6 @@ class FakeWorkerTransport : public WorkerTransport {
     workers_.push_back(std::move(worker));
     return connection;
   }
-
-  // Points the fake worker's outputs at a client's routing so the
-  // port-delivery path (route_worker_output) runs like the browser glue.
-  void set_routing(graft::detail::ClientSharedState& shared) { routing_ = &shared; }
 
   // The spawned workers, in spawn order, for test assertions.
   [[nodiscard]] const std::vector<std::pair<std::type_index, WorkerSharing>>& spawn_records()
@@ -96,7 +92,6 @@ class FakeWorkerTransport : public WorkerTransport {
   std::vector<std::pair<std::type_index, WorkerSharing>> spawn_records_;
   std::vector<FakeWorkerOutput> outputs_;
   std::vector<std::unique_ptr<FakeWorker>> workers_;
-  graft::detail::ClientSharedState* routing_{nullptr};
 };
 
 }  // namespace graft
