@@ -64,7 +64,7 @@ class FakeWorkerTransport : public WorkerTransport {
     auto connection = std::make_unique<WorkerConnection>();
     auto* raw = worker.get();
     connection->send = [raw](Envelope envelope) {
-      raw->received.push_back(std::move(envelope));
+      raw->received.push_back(envelope);
       if (raw->push_output) {
         raw->push_output(std::move(envelope));
       }

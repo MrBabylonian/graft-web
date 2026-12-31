@@ -109,15 +109,13 @@ std::expected<std::variant<MessageTypes...>, DecodeError> decode_alternative_at(
   if constexpr (sizeof...(MessageTypes) == 0) {
     return std::unexpected{DecodeError{payload}};  // unreachable: index bounded above
   } else {
-    if constexpr (Index == 0) {
-      using FirstType = std::tuple_element_t<0, std::tuple<MessageTypes...>>;
-      if (variant_index == 0) {
-        auto message = FirstType::codec().decode_message(payload);
-        if (!message.has_value()) {
-          return std::unexpected(message.error());
-        }
-        return std::variant<MessageTypes...>{message.value()};
+    using Alternative = std::tuple_element_t<Index, std::tuple<MessageTypes...>>;
+    if (variant_index == Index) {
+      auto message = Alternative::codec().decode_message(payload);
+      if (!message.has_value()) {
+        return std::unexpected(message.error());
       }
+      return std::variant<MessageTypes...>{message.value()};
     }
     if constexpr (Index + 1 < sizeof...(MessageTypes)) {
       return decode_alternative_at<Index + 1, MessageTypes...>(variant_index, payload);
