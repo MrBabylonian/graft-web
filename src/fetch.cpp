@@ -71,9 +71,9 @@ bool FetchPromise::await_ready() const noexcept { return settled_; }
 std::coroutine_handle<> FetchPromise::await_suspend(std::coroutine_handle<> continuation)
     noexcept {
   continuation_ = continuation;
-  // The frame stays alive (detached) until the source settles the
-  // promise; the source keeps this promise alive through its own
-  // registration.
+  // The promise is registered with the source so a later settle can
+  // resume this frame. If the Task cancels or drops the frame first,
+  // ~FetchPromise() untracks it and a later settle is a no-op.
   source_.track(url_, *this);
   return std::noop_coroutine();
 }

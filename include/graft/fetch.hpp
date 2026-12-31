@@ -18,8 +18,9 @@ struct FetchResponse {
 
 // What a host provides to make `fetch(url)` real: the browser
 // implementation connects to the `fetch` Promise through Embind;
-// tests settle promises by hand. Every promise handed back must be
-// settled exactly once, through settle or fail.
+// tests settle promises by hand. Every promise is settled at most
+// once, through settle or fail; a promise whose frame is destroyed
+// first is untracked instead, and a later settle or fail is a no-op.
 class PromiseSource {
  public:
   virtual ~PromiseSource() = default;
@@ -87,8 +88,9 @@ class FetchPromise {
 };
 
 // Starts a fetch for `url`. Awaiting it suspends the current
-// coroutine and hands the promise to the installed promise source;
-// the frame stays alive (detached) until the source settles.
+// coroutine and hands the promise to the installed promise source.
+// The frame stays parked until the source settles it, or is destroyed
+// (with the promise untracked) when its Task is cancelled or dropped.
 FetchPromise fetch(std::string url);
 
 // The runner the graft runtime dispatches suspended frames through.

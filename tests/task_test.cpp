@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -234,6 +235,122 @@ TEST(TaskTest, SecondStartIsNoOpAndDoesNotInvokeSecondCallback) {
   EXPECT_EQ(first_completions, 1);
   EXPECT_EQ(second_completions, 0);
   EXPECT_EQ(task.take_result(), 42);
+}
+
+TEST(TaskTest, ReentrantCancelThenThrowInCallbackStaysCancelled) {
+  auto task = compute_answer(41);
+  task.start([&task] {
+    task.cancel();
+    throw std::runtime_error("callback failed");
+  });
+  EXPECT_TRUE(task.done());
+  try {
+    task.take_result();
+    FAIL() << "take_result should report cancellation";
+  } catch (const std::logic_error& error) {
+    EXPECT_EQ(std::string{error.what()}, "Task was cancelled");
+  }
+}
+
+TEST(TaskTest, VoidReentrantCancelThenThrowInCallbackStaysCancelled) {
+  bool flag = false;
+  auto task = set_flag(flag);
+  task.start([&task] {
+    task.cancel();
+    throw std::runtime_error("callback failed");
+  });
+  EXPECT_TRUE(task.done());
+  try {
+    task.take_result();
+    FAIL() << "take_result should report cancellation";
+  } catch (const std::logic_error& error) {
+    EXPECT_EQ(std::string{error.what()}, "Task was cancelled");
+  }
+}
+
+TEST(TaskTest, ReentrantCancelInCallbackStaysCancelled) {
+  int completions = 0;
+  auto task = compute_answer(41);
+  task.start([&task, &completions] {
+    ++completions;
+    task.cancel();
+  });
+  EXPECT_EQ(completions, 1);
+  EXPECT_TRUE(task.done());
+  try {
+    task.take_result();
+    FAIL() << "take_result should report cancellation";
+  } catch (const std::logic_error& error) {
+    EXPECT_EQ(std::string{error.what()}, "Task was cancelled");
+  }
+}
+
+TEST(TaskTest, VoidReentrantCancelInCallbackStaysCancelled) {
+  bool flag = false;
+  int completions = 0;
+  auto task = set_flag(flag);
+  task.start([&task, &completions] {
+    ++completions;
+    task.cancel();
+  });
+  EXPECT_EQ(completions, 1);
+  EXPECT_TRUE(flag);
+  EXPECT_TRUE(task.done());
+  try {
+    task.take_result();
+    FAIL() << "take_result should report cancellation";
+  } catch (const std::logic_error& error) {
+    EXPECT_EQ(std::string{error.what()}, "Task was cancelled");
+  }
+}
+
+TEST(TaskTest, CallbackExceptionStoredWhenCallbackThrows) {
+  auto task = compute_answer(41);
+  task.start([] { throw std::runtime_error("callback failed"); });
+  EXPECT_TRUE(task.done());
+  try {
+    task.take_result();
+    FAIL() << "take_result should rethrow the callback exception";
+  } catch (const std::runtime_error& error) {
+    EXPECT_EQ(std::string{error.what()}, "callback failed");
+  }
+}
+
+TEST(TaskTest, VoidCallbackExceptionStoredWhenCallbackThrows) {
+  bool flag = false;
+  auto task = set_flag(flag);
+  task.start([] { throw std::runtime_error("callback failed"); });
+  EXPECT_TRUE(task.done());
+  EXPECT_TRUE(flag);
+  try {
+    task.take_result();
+    FAIL() << "take_result should rethrow the callback exception";
+  } catch (const std::runtime_error& error) {
+    EXPECT_EQ(std::string{error.what()}, "callback failed");
+  }
+}
+
+TEST(TaskTest, TaskDestroyedInsideCallbackDoesNotLeakFrame) {
+  auto task = std::make_unique<graft::Task<int>>(compute_answer(41));
+  task->start([&task] { task.reset(); });
+  EXPECT_EQ(task, nullptr);
+}
+
+TEST(TaskTest, VoidTaskDestroyedInsideCallbackDoesNotLeakFrame) {
+  bool flag = false;
+  auto task = std::make_unique<graft::Task<void>>(set_flag(flag));
+  task->start([&task] { task.reset(); });
+  EXPECT_EQ(task, nullptr);
+  EXPECT_TRUE(flag);
+}
+
+TEST(TaskTest, TaskDestroyedInsideCallbackThenThrowDoesNotLeakFrame) {
+  auto task = std::make_unique<graft::Task<int>>(compute_answer(41));
+  task->start([&task] {
+    task.reset();
+    throw std::runtime_error("callback failed");
+  });
+  EXPECT_EQ(task, nullptr);
 }
 
 }  // namespace
