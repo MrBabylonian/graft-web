@@ -85,7 +85,9 @@ std::unique_ptr<WorkerConnection> BrowserWorkerTransport::spawn(
   using emscripten::val;
   const std::string origin = val::global()["location"]["origin"].as<std::string>();
   const std::size_t slot_index = worker_slots().size();
-  worker_slots().push_back(BrowserWorkerSlot{.sink = std::move(on_output)});
+  BrowserWorkerSlot new_slot;
+  new_slot.sink = std::move(on_output);
+  worker_slots().push_back(std::move(new_slot));
   BrowserWorkerSlot& slot = worker_slots()[slot_index];
 
   const std::string wrapper_script =
@@ -190,7 +192,7 @@ void install_worker_main_loop_once() {
 extern "C" {
 
 EMSCRIPTEN_KEEPALIVE
-void graft_worker_ready(int32_t slot_index) {
+void graft_worker_ready(std::int32_t slot_index) {
   std::vector<BrowserWorkerSlot>& slots = worker_slots();
   if (slot_index < 0 || static_cast<std::size_t>(slot_index) >= slots.size()) {
     return;
@@ -207,7 +209,9 @@ void graft_worker_ready(int32_t slot_index) {
 }
 
 EMSCRIPTEN_KEEPALIVE
-void graft_worker_output(int32_t slot_index, int32_t data_handle) {
+void graft_worker_output(std::int32_t slot_index, std::int32_t data_handle) {
+  const emscripten::val value = emscripten::val::take_ownership(
+      reinterpret_cast<emscripten::EM_VAL>(static_cast<std::uintptr_t>(data_handle)));
   std::vector<BrowserWorkerSlot>& slots = worker_slots();
   if (slot_index < 0 || static_cast<std::size_t>(slot_index) >= slots.size()) {
     return;
@@ -216,21 +220,20 @@ void graft_worker_output(int32_t slot_index, int32_t data_handle) {
   if (slot.terminated) {
     return;
   }
-  const emscripten::val value = emscripten::val::take_ownership(
-      reinterpret_cast<emscripten::EM_VAL>(static_cast<uintptr_t>(data_handle)));
   auto envelope = decode_worker_envelope(value);
   if (!envelope) {
     return;
   }
-  if (slot.sink) {
-    slot.sink(std::move(*envelope));
+  const std::function<void(Envelope)> sink = slot.sink;
+  if (sink) {
+    sink(std::move(*envelope));
   }
 }
 
 EMSCRIPTEN_KEEPALIVE
-void graft_worker_message(int32_t data_handle) {
+void graft_worker_message(std::int32_t data_handle) {
   const emscripten::val value = emscripten::val::take_ownership(
-      reinterpret_cast<emscripten::EM_VAL>(static_cast<uintptr_t>(data_handle)));
+      reinterpret_cast<emscripten::EM_VAL>(static_cast<std::uintptr_t>(data_handle)));
   auto envelope = decode_worker_envelope(value);
   if (!envelope) {
     return;

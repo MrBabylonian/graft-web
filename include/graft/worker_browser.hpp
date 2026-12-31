@@ -73,12 +73,7 @@ template <typename Service, typename... MessageTypes>
   requires std::default_initializable<Service> && (MessageCodec<MessageTypes> && ...)
 void run_worker_service() {
   auto push_output = [](Envelope output) {
-    emscripten::val message = emscripten::val::object();
-    message.set("payload", emscripten::val(output.payload));
-    message.set("variantIndex", static_cast<int>(output.variant_index));
-    message.set("connectionId", static_cast<int>(output.connection_id));
-    message.set("clientId", static_cast<int>(output.client_id));
-    emscripten::val::global()["postMessage"](message);
+    emscripten::val::global()["postMessage"](worker_message_object(output));
   };
   static std::unique_ptr<WorkerHost<Service>> host =
       std::make_unique<WorkerHost<Service>>(
