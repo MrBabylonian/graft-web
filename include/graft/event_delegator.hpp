@@ -4,7 +4,6 @@
 #include <map>
 #include <memory>
 #include <optional>
-#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -32,8 +31,8 @@ class EventDelegator {
   std::expected<void, DomError> bind(DomNodeId element_id, DomNodeId capture_root,
                                      const std::vector<EventBinding>& bindings);
 
-  // The element left the tree: drops its handlers, and the record of
-  // the listeners attached to it, which went with it.
+  // The element left the tree: drops its handlers and recomputes the
+  // listeners of the capture roots that answered for it.
   void forget(DomNodeId element_id);
 
   // Runs the handlers the target has for the event, as its listener
@@ -56,12 +55,21 @@ class EventDelegator {
                                                       const std::vector<DomNodeId>& lineage,
                                                       DomNodeId capture_root) const;
 
-  std::expected<void, DomError> listen_on(DomNodeId capture_root, const std::string& event_name);
+  // The passive flag the listener for (capture_root, event_name)
+  // should carry, or std::nullopt when no binding answers for it.
+  [[nodiscard]] std::optional<bool> desired_passive(DomNodeId capture_root,
+                                                    const std::string& event_name) const;
+
+  // Attaches, reattaches with a new passive flag, or removes the
+  // listener for one pair so it matches the current bindings.
+  std::expected<void, DomError> sync_listener(DomNodeId capture_root,
+                                              const std::string& event_name);
 
   Dom& dom_;
   std::map<DomNodeId, ElementBindings> bindings_;
-  // The capture roots and event types that already have a listener.
-  std::set<std::pair<DomNodeId, std::string>> listened_;
+  // The (capture root, event type) pairs with a listener attached,
+  // and the passive flag that listener was attached with.
+  std::map<std::pair<DomNodeId, std::string>, bool> attached_;
   // Listeners the dom keeps may outlive this object; each checks this
   // token before it touches it.
   std::shared_ptr<void> liveness_{std::make_shared<char>(0)};

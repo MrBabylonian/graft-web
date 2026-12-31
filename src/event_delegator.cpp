@@ -6,33 +6,68 @@
 
 namespace graft {
 
+namespace {
+
+std::vector<std::string> distinct_event_names(const std::vector<EventBinding>& bindings) {
+  std::vector<std::string> event_names;
+  for (const EventBinding& binding : bindings) {
+    if (std::ranges::find(event_names, binding.event_name) == event_names.end()) {
+      event_names.push_back(binding.event_name);
+    }
+  }
+  return event_names;
+}
+
+}  // namespace
+
 std::expected<void, DomError> EventDelegator::bind(DomNodeId element_id, DomNodeId capture_root,
                                                    const std::vector<EventBinding>& bindings) {
-  if (bindings.empty()) {
-    bindings_.erase(element_id);
-    return {};
-  }
+  const auto previous_iterator = bindings_.find(element_id);
+  const std::optional<ElementBindings> previous_bindings =
+      previous_iterator == bindings_.end()
+          ? std::nullopt
+          : std::optional<ElementBindings>{previous_iterator->second};
   // The listener is told the stamped nodes above an event's target,
   // so an element with handlers carries an identity. One already
   // bound has it.
-  if (!bindings_.contains(element_id)) {
+  if (!bindings.empty() && !previous_bindings.has_value()) {
     if (auto stamp_result = dom_.node_identity(element_id); !stamp_result.has_value()) {
       return std::unexpected{stamp_result.error()};
     }
   }
-  bindings_.insert_or_assign(
-      element_id, ElementBindings{.capture_root = capture_root, .bindings = bindings});
-  for (const EventBinding& binding : bindings) {
-    if (auto listen_result = listen_on(capture_root, binding.event_name); !listen_result) {
-      return listen_result;
+  if (bindings.empty()) {
+    bindings_.erase(element_id);
+  } else {
+    bindings_.insert_or_assign(
+        element_id, ElementBindings{.capture_root = capture_root, .bindings = bindings});
+  }
+  if (previous_bindings.has_value()) {
+    for (const std::string& event_name : distinct_event_names(previous_bindings->bindings)) {
+      if (auto sync_result = sync_listener(previous_bindings->capture_root, event_name);
+          !sync_result.has_value()) {
+        return sync_result;
+      }
+    }
+  }
+  for (const std::string& event_name : distinct_event_names(bindings)) {
+    if (auto sync_result = sync_listener(capture_root, event_name); !sync_result.has_value()) {
+      return sync_result;
     }
   }
   return {};
 }
 
 void EventDelegator::forget(DomNodeId element_id) {
-  bindings_.erase(element_id);
-  std::erase_if(listened_, [element_id](const auto& entry) { return entry.first == element_id; });
+  const auto found = bindings_.find(element_id);
+  if (found == bindings_.end()) {
+    return;
+  }
+  const ElementBindings previous_bindings = found->second;
+  bindings_.erase(found);
+  for (const std::string& event_name : distinct_event_names(previous_bindings.bindings)) {
+    // A failed removal stays in attached_, so a later sync tries again.
+    (void)sync_listener(previous_bindings.capture_root, event_name);
+  }
 }
 
 EventOutcome EventDelegator::dispatch(std::string_view event_name, DomNodeId target,
@@ -76,9 +111,47 @@ std::optional<DomNodeId> EventDelegator::bound_target(std::string_view event_nam
   return std::nullopt;
 }
 
-std::expected<void, DomError> EventDelegator::listen_on(DomNodeId capture_root,
-                                                        const std::string& event_name) {
-  if (!listened_.emplace(capture_root, event_name).second) {
+std::optional<bool> EventDelegator::desired_passive(DomNodeId capture_root,
+                                                    const std::string& event_name) const {
+  bool matched = false;
+  for (const auto& [element_id, element_bindings] : bindings_) {
+    (void)element_id;
+    if (element_bindings.capture_root != capture_root) {
+      continue;
+    }
+    for (const EventBinding& binding : element_bindings.bindings) {
+      if (binding.event_name != event_name) {
+        continue;
+      }
+      if (!binding.passive) {
+        return false;
+      }
+      matched = true;
+    }
+  }
+  if (!matched) {
+    return std::nullopt;
+  }
+  return true;
+}
+
+std::expected<void, DomError> EventDelegator::sync_listener(DomNodeId capture_root,
+                                                            const std::string& event_name) {
+  const std::optional<bool> passive = desired_passive(capture_root, event_name);
+  const std::pair<DomNodeId, std::string> pair{capture_root, event_name};
+  const auto attached = attached_.find(pair);
+  if (!passive.has_value()) {
+    if (attached == attached_.end()) {
+      return {};
+    }
+    if (auto remove_result = dom_.remove_event_listener(capture_root, event_name);
+        !remove_result.has_value()) {
+      return remove_result;
+    }
+    attached_.erase(pair);
+    return {};
+  }
+  if (attached != attached_.end() && attached->second == *passive) {
     return {};
   }
   auto attach_result = dom_.set_event_listener(
@@ -94,11 +167,13 @@ std::expected<void, DomError> EventDelegator::listen_on(DomNodeId capture_root,
           return {};
         }
         return dispatch(event_name, *target, Event{std::move(event_data)});
-      });
+      },
+      *passive);
   if (!attach_result.has_value()) {
-    listened_.erase({capture_root, event_name});
+    return attach_result;
   }
-  return attach_result;
+  attached_.insert_or_assign(pair, *passive);
+  return {};
 }
 
 }  // namespace graft

@@ -623,3 +623,110 @@ TEST(EventDispatch, AbsentEventDataLeavesOptionalFieldsEmpty) {
   EXPECT_FALSE(received->selected_index().has_value());
   EXPECT_TRUE(received->files().empty());
 }
+
+TEST(EventDispatch, AllPassiveHandlersAttachPassiveListener) {
+  Mounted mounted{
+      element("div")
+          .event("wheel", [](Event&) {}, true)
+          .child(element("button").event("wheel", [](Event&) {}, true).build())
+          .build()};
+  ASSERT_TRUE(mounted.mount_result.has_value());
+  const DomNodeId root = mounted.dom.find_node(mounted.parent)->child_ids.front();
+  EXPECT_EQ(mounted.dom.listener_is_passive(root, "wheel"), std::optional<bool>{true});
+}
+
+TEST(EventDispatch, OneNonPassiveHandlerMakesListenerNonPassive) {
+  Mounted mounted{
+      element("div")
+          .event("wheel", [](Event&) {}, true)
+          .child(element("button").event("wheel", [](Event&) {}).build())
+          .build()};
+  ASSERT_TRUE(mounted.mount_result.has_value());
+  const DomNodeId root = mounted.dom.find_node(mounted.parent)->child_ids.front();
+  EXPECT_EQ(mounted.dom.listener_is_passive(root, "wheel"), std::optional<bool>{false});
+}
+
+TEST(EventDispatch, UpdatingToNonPassiveReattachesListener) {
+  FakeDom fake_dom;
+  Reconciler reconciler{fake_dom};
+  const DomNodeId host = *fake_dom.create_element("main", std::nullopt);
+  int calls{0};
+  auto tree = [&calls](bool child_passive) {
+    return element("div")
+        .event("wheel", [&calls] { ++calls; }, true)
+        .child(element("button").event("wheel", [&calls] { ++calls; }, child_passive).build())
+        .build();
+  };
+  ASSERT_TRUE(reconciler.mount(tree(true), host).has_value());
+  const DomNodeId root = fake_dom.find_node(host)->child_ids.front();
+  ASSERT_EQ(fake_dom.listener_is_passive(root, "wheel"), std::optional<bool>{true});
+
+  ASSERT_TRUE(reconciler.update(tree(false)).has_value());
+  EXPECT_EQ(fake_dom.listener_is_passive(root, "wheel"), std::optional<bool>{false});
+
+  fake_dom.fire_browser_event(fake_dom.find_node(root)->child_ids.front(), "wheel");
+  EXPECT_EQ(calls, 1);
+}
+
+TEST(EventDispatch, RemovingLastHandlerDetachesListener) {
+  FakeDom fake_dom;
+  Reconciler reconciler{fake_dom};
+  const DomNodeId host = *fake_dom.create_element("main", std::nullopt);
+  int calls{0};
+  ASSERT_TRUE(reconciler
+                  .mount(element("button")
+                             .event("wheel", [&calls] { ++calls; }, true)
+                             .build(),
+                         host)
+                  .has_value());
+  const DomNodeId button = fake_dom.find_node(host)->child_ids.front();
+  ASSERT_TRUE(fake_dom.has_listener(button, "wheel"));
+
+  ASSERT_TRUE(reconciler.update(element("button").build()).has_value());
+  EXPECT_FALSE(fake_dom.has_listener(button, "wheel"));
+  EXPECT_EQ(fake_dom.listener_is_passive(button, "wheel"), std::nullopt);
+}
+
+TEST(EventDispatch, RemovingChildHandlerRecomputesRootListener) {
+  FakeDom fake_dom;
+  Reconciler reconciler{fake_dom};
+  const DomNodeId host = *fake_dom.create_element("main", std::nullopt);
+  int root_calls{0};
+  int child_calls{0};
+  auto with_child = [&root_calls, &child_calls] {
+    return element("div")
+        .event("wheel", [&root_calls] { ++root_calls; }, true)
+        .child(element("button").event("wheel", [&child_calls] { ++child_calls; }).build())
+        .build();
+  };
+  ASSERT_TRUE(reconciler.mount(with_child(), host).has_value());
+  const DomNodeId root = fake_dom.find_node(host)->child_ids.front();
+  ASSERT_EQ(fake_dom.listener_is_passive(root, "wheel"), std::optional<bool>{false});
+
+  ASSERT_TRUE(reconciler
+                  .update(element("div")
+                              .event("wheel", [&root_calls] { ++root_calls; }, true)
+                              .build())
+                  .has_value());
+  EXPECT_TRUE(fake_dom.has_listener(root, "wheel"));
+  EXPECT_EQ(fake_dom.listener_is_passive(root, "wheel"), std::optional<bool>{true});
+}
+
+TEST(EventDispatch, RemovingLastPassiveHandlerRemovesPassiveListener) {
+  FakeDom fake_dom;
+  Reconciler reconciler{fake_dom};
+  const DomNodeId host = *fake_dom.create_element("main", std::nullopt);
+  int calls{0};
+  ASSERT_TRUE(reconciler
+                  .mount(element("button")
+                             .event("wheel", [&calls] { ++calls; }, true)
+                             .build(),
+                         host)
+                  .has_value());
+  const DomNodeId button = fake_dom.find_node(host)->child_ids.front();
+  ASSERT_EQ(fake_dom.listener_is_passive(button, "wheel"), std::optional<bool>{true});
+
+  ASSERT_TRUE(reconciler.remove().has_value());
+  EXPECT_FALSE(fake_dom.has_listener(button, "wheel"));
+  EXPECT_EQ(fake_dom.listener_is_passive(button, "wheel"), std::nullopt);
+}
