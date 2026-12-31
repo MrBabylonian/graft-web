@@ -28,9 +28,17 @@ ctest --preset native-asan --output-on-failure
 Requires Emscripten SDK (`em++`, `EMSDK` set):
 
 ```sh
+export EMSDK=/usr/lib/emscripten
+export PATH=/usr/lib/emscripten:$PATH
 cmake --preset wasm
 cmake --build --preset wasm
 ```
 
 The wasm preset builds the Embind `Dom`, its browser test and the
-examples.
+examples. The browser tests then run with:
+
+```sh
+npm install
+npx playwright install chromium
+npx playwright test
+```
