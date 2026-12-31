@@ -886,3 +886,100 @@ TEST(MarkupParser, RejectsUnterminatedDirectiveBody) {
   ASSERT_FALSE(result.has_value());
   EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnterminatedTag);
 }
+
+TEST(Transpiler, EmitsSuspenseDirective) {
+  const Transpiler transpiler;
+  const auto result =
+      transpiler.transpile("@markup{@suspense (fallback = spinner()) { <p>loaded</p> }}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::suspense(spinner(), std::vector<graft::Node>{graft::element(\"p\")"
+            ".child(graft::text_node(\"loaded\")).build()})");
+}
+
+TEST(Transpiler, EmitsSuspenseWithMultipleChildren) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{@suspense (fallback = spinner()) { <p>a</p><p>b</p> }}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::suspense(spinner(), std::vector<graft::Node>{graft::element(\"p\")"
+            ".child(graft::text_node(\"a\")).build(), graft::element(\"p\")"
+            ".child(graft::text_node(\"b\")).build()})");
+}
+
+TEST(Transpiler, EmitsPortalDirective) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{@portal (target = overlay_host) { <div class=\"toast\">Hi</div> }}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::portal(graft::element(\"div\").attribute(\"class\", \"toast\")"
+            ".child(graft::text_node(\"Hi\")).build(), overlay_host)");
+}
+
+TEST(Transpiler, EmitsPortalWithMultipleChildren) {
+  const Transpiler transpiler;
+  const auto result =
+      transpiler.transpile("@markup{@portal (target = overlay_host) { <b>a</b><i>b</i> }}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::portal(graft::fragment(std::vector<graft::Node>{graft::element(\"b\")"
+            ".child(graft::text_node(\"a\")).build(), graft::element(\"i\")"
+            ".child(graft::text_node(\"b\")).build()}), overlay_host)");
+}
+
+TEST(Transpiler, EmitsElementRefAttribute) {
+  const Transpiler transpiler;
+  const auto result =
+      transpiler.transpile("@markup{<input id=\"name\" element_ref={input_handle} />}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::element(\"input\").attribute(\"id\", \"name\")"
+            ".element_ref(input_handle).build()");
+}
+
+TEST(Transpiler, RejectsBareElementRefAttribute) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<input element_ref />}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnexpectedToken);
+  EXPECT_NE(result.error().message().find("expected an expression value"), std::string::npos);
+}
+
+TEST(Transpiler, RejectsElementRefOnComponent) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<Counter element_ref={handle} />}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnsupportedAttribute);
+}
+
+TEST(Transpiler, RejectsMissingSuspenseFallback) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{@suspense () { <p>x</p> }}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnexpectedToken);
+}
+
+TEST(Transpiler, RejectsUnknownPortalArgument) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{@portal (before = host) { <p>x</p> }}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnsupportedAttribute);
+}
+
+TEST(Transpiler, RejectsDuplicateDirectiveArgument) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{@portal (target = overlay_host, target = other_host) { <p>x</p> }}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::DuplicateAttribute);
+}
+
+TEST(Transpiler, RejectsStringElementRefAttribute) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<input element_ref=\"handle\" />}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnexpectedToken);
+  EXPECT_NE(result.error().message().find("expected an expression value"), std::string::npos);
+}

@@ -64,6 +64,82 @@ std::string_view trim(std::string_view text) {
   return text.substr(first, last - first);
 }
 
+struct HeaderSegment {
+  std::string_view text;
+  std::size_t offset{0};
+};
+
+bool is_argument_name(std::string_view name) {
+  if (name.empty() || !is_name_start(name.front())) {
+    return false;
+  }
+  return std::all_of(name.begin(), name.end(),
+                     [](char character) { return is_directive_character(character); });
+}
+
+// Splits the header of a named-argument directive at top-level commas,
+// treating nested (), [], {}, quoted literals and comments as opaque.
+std::vector<HeaderSegment> split_header_arguments(std::string_view header) {
+  std::vector<HeaderSegment> segments;
+  if (header.empty()) {
+    return segments;
+  }
+  int paren_depth = 0;
+  int bracket_depth = 0;
+  int brace_depth = 0;
+  std::size_t segment_start = 0;
+  std::size_t index = 0;
+  while (index < header.size()) {
+    const char current = header[index];
+    if (current == '"' || (current == '\'' && !is_digit_separator(header, index))) {
+      const char quote = current;
+      ++index;
+      while (index < header.size() && header[index] != quote) {
+        if (header[index] == '\\' && index + 1 < header.size()) {
+          index += 2;
+        } else {
+          ++index;
+        }
+      }
+      if (index < header.size()) {
+        ++index;
+      }
+      continue;
+    }
+    if (current == '/' && index + 1 < header.size() && header[index + 1] == '/') {
+      while (index < header.size() && header[index] != '\n') {
+        ++index;
+      }
+      continue;
+    }
+    if (current == '/' && index + 1 < header.size() && header[index + 1] == '*') {
+      const std::size_t closing = header.find("*/", index + 2);
+      index = closing == std::string_view::npos ? header.size() : closing + 2;
+      continue;
+    }
+    if (current == '(') {
+      ++paren_depth;
+    } else if (current == ')') {
+      --paren_depth;
+    } else if (current == '[') {
+      ++bracket_depth;
+    } else if (current == ']') {
+      --bracket_depth;
+    } else if (current == '{') {
+      ++brace_depth;
+    } else if (current == '}') {
+      --brace_depth;
+    } else if (current == ',' && paren_depth == 0 && bracket_depth == 0 && brace_depth == 0) {
+      segments.push_back(
+          HeaderSegment{header.substr(segment_start, index - segment_start), segment_start});
+      segment_start = index + 1;
+    }
+    ++index;
+  }
+  segments.push_back(HeaderSegment{header.substr(segment_start), segment_start});
+  return segments;
+}
+
 // True when text holds anything besides whitespace and comments.
 bool has_code_content(std::string_view text) {
   std::size_t index = 0;
@@ -291,6 +367,29 @@ std::expected<std::string, TranspileError> MarkupParser::parse_directive(
     result += "} return " + loop_nodes + "; }())";
     return result;
   }
+  if (directive->name == "suspense") {
+    auto fallback = parse_named_directive_argument("suspense", "fallback");
+    if (!fallback.has_value()) {
+      return std::unexpected<TranspileError>{fallback.error()};
+    }
+    auto children = parse_directive_body(foreign_namespace, depth, directive_start);
+    if (!children.has_value()) {
+      return std::unexpected<TranspileError>{children.error()};
+    }
+    return "graft::suspense(" + *fallback + ", std::vector<graft::Node>{" +
+           join_strings(*children, ", ") + "})";
+  }
+  if (directive->name == "portal") {
+    auto target = parse_named_directive_argument("portal", "target");
+    if (!target.has_value()) {
+      return std::unexpected<TranspileError>{target.error()};
+    }
+    auto children = parse_directive_body(foreign_namespace, depth, directive_start);
+    if (!children.has_value()) {
+      return std::unexpected<TranspileError>{children.error()};
+    }
+    return "graft::portal(" + directive_body_node(*children) + ", " + *target + ")";
+  }
   return make_error(TranspileErrorKind::UnsupportedTag, directive_start,
                     "unsupported directive: @" + std::string{directive->name});
 }
@@ -353,6 +452,54 @@ std::expected<std::string, TranspileError> MarkupParser::parse_parenthesized_hea
   }
   return make_error(TranspileErrorKind::UnterminatedExpression, header_start,
                     "unterminated directive header");
+}
+
+std::expected<std::string, TranspileError> MarkupParser::parse_named_directive_argument(
+    std::string_view directive_name, std::string_view argument_name) const {
+  skip_whitespace();
+  const std::size_t open_paren = cursor_;
+  auto header = parse_parenthesized_header(directive_name);
+  if (!header.has_value()) {
+    return std::unexpected<TranspileError>{header.error()};
+  }
+  std::size_t content_start = open_paren + 1;
+  while (content_start < markup_.size() && is_whitespace(markup_[content_start])) {
+    ++content_start;
+  }
+  const std::string directive_label = "@" + std::string{directive_name};
+  std::string argument_value;
+  bool argument_seen = false;
+  for (const HeaderSegment& segment : split_header_arguments(*header)) {
+    const std::string_view text = trim(segment.text);
+    const std::size_t segment_position = content_start + segment.offset;
+    const std::size_t equals = text.find('=');
+    if (equals == std::string_view::npos) {
+      return make_error(TranspileErrorKind::UnexpectedToken, segment_position,
+                        "expected a named argument after " + directive_label);
+    }
+    const std::string_view name = trim(text.substr(0, equals));
+    const std::string_view value = trim(text.substr(equals + 1));
+    if (name.empty() || value.empty() || !is_argument_name(name)) {
+      return make_error(TranspileErrorKind::UnexpectedToken, segment_position,
+                        "expected a named argument after " + directive_label);
+    }
+    if (name != argument_name) {
+      return make_error(TranspileErrorKind::UnsupportedAttribute, segment_position,
+                        "unsupported " + directive_label + " argument: " + std::string{name});
+    }
+    if (argument_seen) {
+      return make_error(TranspileErrorKind::DuplicateAttribute, segment_position,
+                        "duplicate " + directive_label + " argument: " + std::string{name});
+    }
+    argument_seen = true;
+    argument_value = std::string{value};
+  }
+  if (!argument_seen) {
+    return make_error(TranspileErrorKind::UnexpectedToken, open_paren,
+                      "expected " + std::string{argument_name} + " argument after " +
+                          directive_label);
+  }
+  return argument_value;
 }
 
 std::expected<std::vector<std::string>, TranspileError> MarkupParser::parse_directive_body(
@@ -508,6 +655,10 @@ std::expected<std::string, TranspileError> MarkupParser::parse_component(
       return make_error(TranspileErrorKind::UnsupportedAttribute, parsed.attribute_start,
                         "events are not supported on component tags");
     }
+    if (parsed.name == "element_ref") {
+      return make_error(TranspileErrorKind::UnsupportedAttribute, parsed.attribute_start,
+                        "element_ref is only supported on elements");
+    }
     if (std::find(seen_names.begin(), seen_names.end(), parsed.name) != seen_names.end()) {
       return make_error(TranspileErrorKind::DuplicateAttribute, parsed.attribute_start,
                         "duplicate attribute");
@@ -606,6 +757,10 @@ std::expected<std::string, TranspileError> MarkupParser::parse_provide(
   std::string value_expression;
   bool has_value_attribute = false;
   for (const ParsedAttribute& parsed : attribute_list->attributes) {
+    if (parsed.name == "element_ref") {
+      return make_error(TranspileErrorKind::UnsupportedAttribute, parsed.attribute_start,
+                        "element_ref is only supported on elements");
+    }
     if (has_value_attribute && parsed.name == "value") {
       return make_error(TranspileErrorKind::DuplicateAttribute, parsed.attribute_start,
                         "duplicate value attribute");
@@ -728,7 +883,7 @@ std::expected<void, TranspileError> MarkupParser::require_expression_attribute(
 
 std::expected<std::string, TranspileError> MarkupParser::emit_dom_attribute(
     const ParsedAttribute& parsed) const {
-  if (parsed.name == "key" || parsed.name.starts_with("on:")) {
+  if (parsed.name == "key" || parsed.name == "element_ref" || parsed.name.starts_with("on:")) {
     if (auto check = require_expression_attribute(
             parsed, TranspileErrorKind::UnexpectedToken, "expected an expression value");
         !check.has_value()) {
@@ -744,6 +899,9 @@ std::expected<std::string, TranspileError> MarkupParser::emit_dom_attribute(
   }
   if (parsed.name == "key") {
     return ".key(" + parsed.value.expression + ")";
+  }
+  if (parsed.name == "element_ref") {
+    return ".element_ref(" + parsed.value.expression + ")";
   }
   if (parsed.name.starts_with("on:")) {
     return ".event(" + quoted(parsed.name.substr(3)) + ", " + parsed.value.expression + ")";

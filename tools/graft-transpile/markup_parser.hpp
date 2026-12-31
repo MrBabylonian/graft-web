@@ -50,6 +50,8 @@ class MarkupParser {
       std::string_view foreign_namespace, std::size_t depth) const;
   [[nodiscard]] std::expected<std::string, TranspileError> parse_parenthesized_header(
       std::string_view directive_name) const;
+  [[nodiscard]] std::expected<std::string, TranspileError> parse_named_directive_argument(
+      std::string_view directive_name, std::string_view argument_name) const;
   [[nodiscard]] std::expected<std::vector<std::string>, TranspileError> parse_directive_body(
       std::string_view foreign_namespace, std::size_t depth, std::size_t directive_start) const;
   [[nodiscard]] static std::string directive_body_node(const std::vector<std::string>& children);
