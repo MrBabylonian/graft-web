@@ -59,6 +59,52 @@ std::string_view trim(std::string_view text) {
   return text.substr(first, last - first);
 }
 
+// Strips // and /* */ comments outside quoted literals, replacing each
+// comment with a space so adjacent tokens stay separate, then trims
+// outer whitespace.
+std::string normalize_expression_text(std::string_view text) {
+  std::string normalized;
+  normalized.reserve(text.size());
+  std::size_t index = 0;
+  while (index < text.size()) {
+    const char current = text[index];
+    if (current == '"' || (current == '\'' && !is_digit_separator(text, index))) {
+      const char quote = current;
+      std::size_t literal_end = index + 1;
+      while (literal_end < text.size()) {
+        if (text[literal_end] == '\\' && literal_end + 1 < text.size()) {
+          literal_end += 2;
+          continue;
+        }
+        if (text[literal_end] == quote) {
+          ++literal_end;
+          break;
+        }
+        ++literal_end;
+      }
+      normalized.append(text.substr(index, literal_end - index));
+      index = literal_end;
+      continue;
+    }
+    if (current == '/' && index + 1 < text.size() && text[index + 1] == '/') {
+      while (index < text.size() && text[index] != '\n') {
+        ++index;
+      }
+      normalized += ' ';
+      continue;
+    }
+    if (current == '/' && index + 1 < text.size() && text[index + 1] == '*') {
+      const std::size_t closing = text.find("*/", index + 2);
+      index = closing == std::string_view::npos ? text.size() : closing + 2;
+      normalized += ' ';
+      continue;
+    }
+    normalized += current;
+    ++index;
+  }
+  return std::string{trim(normalized)};
+}
+
 struct HeaderSegment {
   std::string_view text;
   std::size_t offset{0};
@@ -348,7 +394,8 @@ std::expected<std::string, TranspileError> MarkupParser::parse_directive(
     if (!condition.has_value()) {
       return std::unexpected<TranspileError>{condition.error()};
     }
-    if (condition->empty()) {
+    const std::string condition_text = normalize_expression_text(*condition);
+    if (condition_text.empty()) {
       return make_error(TranspileErrorKind::UnexpectedToken, directive_start,
                         "expected a condition after @if");
     }
@@ -377,7 +424,7 @@ std::expected<std::string, TranspileError> MarkupParser::parse_directive(
         }
       }
     }
-    return "(" + *condition + " ? " + directive_body_node(*then_children) + " : " +
+    return "(" + condition_text + " ? " + directive_body_node(*then_children) + " : " +
            directive_body_node(else_children) + ")";
   }
   if (directive.name == "for") {
@@ -385,7 +432,8 @@ std::expected<std::string, TranspileError> MarkupParser::parse_directive(
     if (!header.has_value()) {
       return std::unexpected<TranspileError>{header.error()};
     }
-    if (header->empty()) {
+    const std::string header_text = normalize_expression_text(*header);
+    if (header_text.empty()) {
       return make_error(TranspileErrorKind::UnexpectedToken, directive_start,
                         "expected a header after @for");
     }
@@ -395,7 +443,7 @@ std::expected<std::string, TranspileError> MarkupParser::parse_directive(
     }
     const std::string loop_nodes = "graft_loop_nodes_" + std::to_string(directive_start);
     std::string result = "graft::fragment([&]() { std::vector<graft::Node> " + loop_nodes +
-                         "; for (" + *header + ") { ";
+                         "; for (" + header_text + ") { ";
     for (const std::string& child : *children) {
       result += loop_nodes + ".push_back(" + child + "); ";
     }
@@ -502,7 +550,8 @@ std::expected<std::string, TranspileError> MarkupParser::parse_named_directive_a
   std::string argument_value;
   bool argument_seen = false;
   for (const HeaderSegment& segment : split_header_arguments(*header)) {
-    const std::string_view text = segment.text;
+    const std::string normalized_segment = normalize_expression_text(segment.text);
+    const std::string_view text = normalized_segment;
     const std::size_t segment_position = content_start + segment.offset;
     const std::size_t equals = text.find('=');
     if (equals == std::string_view::npos) {

@@ -171,6 +171,10 @@ std::expected<std::size_t, TranspileError> scan_directive_header(std::string_vie
 std::expected<std::size_t, TranspileError> find_block_end(std::string_view source,
                                                            std::size_t brace_start,
                                                            std::size_t block_start) {
+  struct OpenDirectiveBody {
+    int element_depth{0};
+    std::size_t directive_start{0};
+  };
   std::size_t index = brace_start + 1;
   BlockScanState state = BlockScanState::Markup;
   BlockScanState expression_return = BlockScanState::Markup;
@@ -179,7 +183,7 @@ std::expected<std::size_t, TranspileError> find_block_end(std::string_view sourc
   int element_depth = 0;
   // Element depth where each open directive body started; a '}' closes
   // the innermost body only at that depth.
-  std::vector<int> directive_body_element_depths;
+  std::vector<OpenDirectiveBody> open_directive_bodies;
   bool at_node_start = true;
   TagPhase tag_phase = TagPhase::Name;
   bool in_closing_tag = false;
@@ -215,7 +219,8 @@ std::expected<std::size_t, TranspileError> find_block_end(std::string_view sourc
             ++body_start;
           }
           if (body_start < source.size() && source[body_start] == '{') {
-            directive_body_element_depths.push_back(element_depth);
+            open_directive_bodies.push_back(
+                OpenDirectiveBody{.element_depth = element_depth, .directive_start = index});
             at_node_start = true;
             index = body_start + 1;
             continue;
@@ -249,14 +254,14 @@ std::expected<std::size_t, TranspileError> find_block_end(std::string_view sourc
         continue;
       }
       if (current == '}') {
-        if (!directive_body_element_depths.empty() &&
-            element_depth == directive_body_element_depths.back()) {
-          directive_body_element_depths.pop_back();
+        if (!open_directive_bodies.empty() &&
+            element_depth == open_directive_bodies.back().element_depth) {
+          open_directive_bodies.pop_back();
           at_node_start = true;
           ++index;
           continue;
         }
-        if (element_depth == 0 && directive_body_element_depths.empty()) {
+        if (element_depth == 0 && open_directive_bodies.empty()) {
           return index + 1;
         }
         at_node_start = false;
@@ -381,6 +386,10 @@ std::expected<std::size_t, TranspileError> find_block_end(std::string_view sourc
   if (state == BlockScanState::Expression) {
     return make_error(TranspileErrorKind::UnterminatedExpression, expression_start,
                       "unterminated expression");
+  }
+  if (!open_directive_bodies.empty()) {
+    return make_error(TranspileErrorKind::UnterminatedTag,
+                      open_directive_bodies.back().directive_start, "unterminated directive");
   }
   return make_error(TranspileErrorKind::UnterminatedTag, block_start, "unterminated @markup block");
 }

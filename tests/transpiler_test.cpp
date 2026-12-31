@@ -887,6 +887,15 @@ TEST(MarkupParser, RejectsUnterminatedDirectiveBody) {
   EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnterminatedTag);
 }
 
+TEST(Transpiler, RejectsUnterminatedDirectiveBody) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{@if (ready) { <p>x</p>");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnterminatedTag);
+  EXPECT_NE(result.error().message().find("unterminated directive"), std::string::npos);
+  EXPECT_NE(result.error().message().find("byte offset 8"), std::string::npos);
+}
+
 TEST(Transpiler, EmitsSuspenseDirective) {
   const Transpiler transpiler;
   const auto result =
@@ -1103,4 +1112,141 @@ TEST(Transpiler, RejectsRepeatedCommaDirectiveArgument) {
   ASSERT_FALSE(spaced.has_value());
   EXPECT_EQ(spaced.error().kind(), TranspileErrorKind::UnexpectedToken);
   EXPECT_NE(spaced.error().message().find("named argument"), std::string::npos);
+}
+
+TEST(Transpiler, EmitsConditionalDirectiveWithLineComment) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{@if (ready // check\n) { <p>yes</p> }}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "(ready ? graft::element(\"p\").child(graft::text_node(\"yes\")).build() : "
+            "graft::fragment(std::vector<graft::Node>{}))");
+}
+
+TEST(Transpiler, EmitsConditionalDirectiveWithBlockComment) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{@if (ready /* check */) { <p>yes</p> }}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "(ready ? graft::element(\"p\").child(graft::text_node(\"yes\")).build() : "
+            "graft::fragment(std::vector<graft::Node>{}))");
+}
+
+TEST(Transpiler, EmitsConditionalDirectiveWithCommentsAndLiterals) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{@if (url == \"http://x\"/* url */&& marker == \"/*\"/* marker */&& "
+      "slash == '/'/* slash */) { <p>yes</p> }}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "(url == \"http://x\" && marker == \"/*\" && slash == '/' ? "
+            "graft::element(\"p\").child(graft::text_node(\"yes\")).build() : "
+            "graft::fragment(std::vector<graft::Node>{}))");
+}
+
+TEST(Transpiler, StripsCommentsBetweenTokensInConditionalHeader) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{@if (left/* a */&&/* b */right) { <p>yes</p> }}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "(left && right ? graft::element(\"p\").child(graft::text_node(\"yes\")).build() : "
+            "graft::fragment(std::vector<graft::Node>{}))");
+}
+
+TEST(Transpiler, EmitsConditionalDirectiveWithLineCommentBetweenTokens) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{@if (left// a\n&& right) { <p /> }}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "(left \n&& right ? graft::element(\"p\").build() : "
+            "graft::fragment(std::vector<graft::Node>{}))");
+}
+
+TEST(Transpiler, EmitsForDirectiveWithLineComment) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{@for (const auto& item : items // check\n) { <li /> }}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::fragment([&]() { std::vector<graft::Node> graft_loop_nodes_0; "
+            "for (const auto& item : items) { graft_loop_nodes_0.push_back("
+            "graft::element(\"li\").build()); } return graft_loop_nodes_0; }())");
+}
+
+TEST(Transpiler, EmitsForDirectiveWithBlockComment) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{@for (const auto& item : items/* check */) { <li /> }}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::fragment([&]() { std::vector<graft::Node> graft_loop_nodes_0; "
+            "for (const auto& item : items) { graft_loop_nodes_0.push_back("
+            "graft::element(\"li\").build()); } return graft_loop_nodes_0; }())");
+}
+
+TEST(Transpiler, EmitsPortalDirectiveWithLineComment) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{@portal (target = host // check\n) { <p /> }}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(), "graft::portal(graft::element(\"p\").build(), host)");
+}
+
+TEST(Transpiler, EmitsPortalDirectiveWithBlockComment) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{@portal (target = host/* check */) { <p /> }}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(), "graft::portal(graft::element(\"p\").build(), host)");
+}
+
+TEST(Transpiler, EmitsPortalDirectiveWithCommentsAroundArgument) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{@portal (/* lead */target/* eq */=/* val */host/* tail */) { <p /> }}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(), "graft::portal(graft::element(\"p\").build(), host)");
+}
+
+TEST(Transpiler, EmitsPortalDirectiveWithLiteralTargetAndComment) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{@portal (target = lookup(\"/*\")/* check */) { <p /> }}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::portal(graft::element(\"p\").build(), lookup(\"/*\"))");
+}
+
+TEST(Transpiler, EmitsSuspenseDirectiveWithLineComment) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{@suspense (fallback = spinner() // check\n) { <p /> }}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::suspense(spinner(), std::vector<graft::Node>{"
+            "graft::element(\"p\").build()})");
+}
+
+TEST(Transpiler, EmitsSuspenseDirectiveWithBlockComment) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{@suspense (fallback = spinner()/* check */) { <p /> }}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::suspense(spinner(), std::vector<graft::Node>{"
+            "graft::element(\"p\").build()})");
+}
+
+TEST(Transpiler, EmitsSuspenseDirectiveWithCommentAndLiteralFallback) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{@suspense (fallback = /* c */ banner(\"http://x\")) { <p /> }}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::suspense(banner(\"http://x\"), std::vector<graft::Node>{"
+            "graft::element(\"p\").build()})");
 }
