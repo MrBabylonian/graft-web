@@ -149,6 +149,19 @@ if(GRAFT_ENABLE_EMBIND)
     graft_add_browser_module(router_example
       "${CMAKE_CURRENT_SOURCE_DIR}/examples/router/components.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/examples/router/main.cpp")
+
+    # The workers example: the Fibonacci service runs in a real worker
+    # module while the component accepts ticks on the main thread.
+    graft_add_worker_module(fib_worker
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/workers/fib_worker.cpp")
+    graft_add_transpiled_browser_module(workers_example
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/workers/components.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/workers/main.cpp")
+    target_link_libraries(workers_example PRIVATE graft_embind_worker)
+    target_include_directories(fib_worker PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/workers")
+    target_include_directories(workers_example PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/workers")
   endif()
 endif()
 
