@@ -1074,3 +1074,33 @@ TEST(Transpiler, KeepsRefAttributeOrdinary) {
   EXPECT_EQ(string_result.value(),
             "graft::element(\"input\").attribute(\"ref\", \"handle\").build()");
 }
+
+TEST(Transpiler, RejectsTrailingCommaSuspenseArgument) {
+  const Transpiler transpiler;
+  const auto result =
+      transpiler.transpile("@markup{@suspense (fallback = spinner(),) { <p>x</p> }}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnexpectedToken);
+  EXPECT_NE(result.error().message().find("named argument"), std::string::npos);
+}
+
+TEST(Transpiler, RejectsTrailingCommaPortalArgument) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{@portal (target = host,) { <p>x</p> }}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnexpectedToken);
+  EXPECT_NE(result.error().message().find("named argument"), std::string::npos);
+}
+
+TEST(Transpiler, RejectsRepeatedCommaDirectiveArgument) {
+  const Transpiler transpiler;
+  const auto adjacent = transpiler.transpile(
+      "@markup{@portal (target = host,, target = other) { <p>x</p> }}");
+  ASSERT_FALSE(adjacent.has_value());
+  EXPECT_EQ(adjacent.error().kind(), TranspileErrorKind::UnexpectedToken);
+  const auto spaced = transpiler.transpile(
+      "@markup{@portal (target = host, , target = other) { <p>x</p> }}");
+  ASSERT_FALSE(spaced.has_value());
+  EXPECT_EQ(spaced.error().kind(), TranspileErrorKind::UnexpectedToken);
+  EXPECT_NE(spaced.error().message().find("named argument"), std::string::npos);
+}

@@ -107,10 +107,18 @@ bool is_named_argument_start(std::string_view header, std::size_t position) {
   return index < header.size() && header[index] == '=';
 }
 
+std::size_t skip_whitespace_from(std::string_view text, std::size_t position) {
+  while (position < text.size() && is_whitespace(text[position])) {
+    ++position;
+  }
+  return position;
+}
+
 // Splits the header of a named-argument directive at top-level commas
-// that introduce another `name =` argument. Nested (), [], {}, quoted
-// literals and comments are opaque, so template commas such as
-// std::pair<int, int>{} stay inside the value.
+// that introduce another `name =` argument or separate an empty segment
+// (trailing or repeated comma). Nested (), [], {}, quoted literals and
+// comments are opaque, so template commas such as std::pair<int, int>{}
+// stay inside the value.
 std::vector<HeaderSegment> split_header_arguments(std::string_view header) {
   std::vector<HeaderSegment> segments;
   if (header.empty()) {
@@ -161,10 +169,15 @@ std::vector<HeaderSegment> split_header_arguments(std::string_view header) {
       ++brace_depth;
     } else if (current == '}') {
       --brace_depth;
-    } else if (current == ',' && paren_depth == 0 && bracket_depth == 0 && brace_depth == 0 &&
-               is_named_argument_start(header, index + 1)) {
-      segments.push_back(trim_header_segment(header, segment_start, index));
-      segment_start = index + 1;
+    } else if (current == ',' && paren_depth == 0 && bracket_depth == 0 && brace_depth == 0) {
+      const std::size_t next_position = skip_whitespace_from(header, index + 1);
+      const bool is_comma_separator = next_position == header.size() ||
+                                      header[next_position] == ',' ||
+                                      is_named_argument_start(header, next_position);
+      if (is_comma_separator) {
+        segments.push_back(trim_header_segment(header, segment_start, index));
+        segment_start = index + 1;
+      }
     }
     ++index;
   }
