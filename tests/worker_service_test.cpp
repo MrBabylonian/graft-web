@@ -156,6 +156,20 @@ static_assert(graft::WorkerService<CounterService>);
 static_assert(graft::MessageCodec<Ping>);
 static_assert(graft::MessageCodec<Stop>);
 
+using DeliveredOutput = std::pair<std::uint64_t, graft::Envelope>;
+
+std::shared_ptr<graft::FakeWorkerTransport> counter_fake() {
+  auto fake = std::make_shared<graft::FakeWorkerTransport>();
+  fake->set_worker_builder(
+      std::type_index(typeid(CounterService)),
+      [](std::function<void(graft::Envelope)> on_output) {
+        auto worker = std::make_unique<graft::FakeWorker>();
+        worker->push_output = std::move(on_output);
+        return worker;
+      });
+  return fake;
+}
+
 // A counter worker service whose pushes carry its routing, so the fake
 // transport can deliver outputs back to the right client.
 class RoutedCounterService : public CounterService {
@@ -169,14 +183,7 @@ class RoutedCounterService : public CounterService {
 // message type, callable without naming the client type at the
 // call site.
 TEST(ServiceTest, DispatcherFormSendsWithoutNamingTheClientType) {
-  auto fake = std::make_shared<graft::FakeWorkerTransport>();
-  fake->set_worker_builder(
-      std::type_index(typeid(CounterService)),
-      [](std::function<void(graft::Envelope)> on_output) {
-        auto worker = std::make_unique<graft::FakeWorker>();
-        worker->push_output = std::move(on_output);
-        return worker;
-      });
+  auto fake = counter_fake();
   auto client = graft::WorkerClient<CounterService>::create<Ping, Stop>(fake, graft::WorkerSharing::Shared);
 
   const auto dispatch_ping = client->template dispatcher<Ping>();
@@ -209,14 +216,7 @@ TEST(ServiceTest, CodecRoundTrips) {
 }
 
 TEST(ServiceTest, SharedModeSpawnsOneWorkerSharedByEveryClient) {
-  auto fake = std::make_shared<graft::FakeWorkerTransport>();
-  fake->set_worker_builder(
-      std::type_index(typeid(CounterService)),
-      [](std::function<void(graft::Envelope)> on_output) {
-        auto worker = std::make_unique<graft::FakeWorker>();
-        worker->push_output = std::move(on_output);
-        return worker;
-      });
+  auto fake = counter_fake();
   auto client = graft::WorkerClient<CounterService>::create<Ping, Stop>(fake, graft::WorkerSharing::Shared);
 
   auto first = client->handle();
@@ -229,14 +229,7 @@ TEST(ServiceTest, SharedModeSpawnsOneWorkerSharedByEveryClient) {
 }
 
 TEST(ServiceTest, DedicatedModeSpawnsOneWorkerPerClient) {
-  auto fake = std::make_shared<graft::FakeWorkerTransport>();
-  fake->set_worker_builder(
-      std::type_index(typeid(CounterService)),
-      [](std::function<void(graft::Envelope)> on_output) {
-        auto worker = std::make_unique<graft::FakeWorker>();
-        worker->push_output = std::move(on_output);
-        return worker;
-      });
+  auto fake = counter_fake();
   auto client = graft::WorkerClient<CounterService>::create<Ping, Stop>(fake, graft::WorkerSharing::Dedicated);
 
   auto first = client->handle();
@@ -250,14 +243,7 @@ TEST(ServiceTest, DedicatedModeSpawnsOneWorkerPerClient) {
 }
 
 TEST(ServiceTest, MessagesReachTheWorkerInSendOrder) {
-  auto fake = std::make_shared<graft::FakeWorkerTransport>();
-  fake->set_worker_builder(
-      std::type_index(typeid(CounterService)),
-      [](std::function<void(graft::Envelope)> on_output) {
-        auto worker = std::make_unique<graft::FakeWorker>();
-        worker->push_output = std::move(on_output);
-        return worker;
-      });
+  auto fake = counter_fake();
   auto client = graft::WorkerClient<CounterService>::create<Ping, Stop>(fake, graft::WorkerSharing::Shared);
   auto handle = client->handle();
 
@@ -275,18 +261,11 @@ TEST(ServiceTest, MessagesReachTheWorkerInSendOrder) {
 }
 
 TEST(ServiceTest, PortDeliversWorkerOutputsToTheClient) {
-  auto fake = std::make_shared<graft::FakeWorkerTransport>();
-  fake->set_worker_builder(
-      std::type_index(typeid(CounterService)),
-      [](std::function<void(graft::Envelope)> on_output) {
-        auto worker = std::make_unique<graft::FakeWorker>();
-        worker->push_output = std::move(on_output);
-        return worker;
-      });
+  auto fake = counter_fake();
   auto client = graft::WorkerClient<CounterService>::create<Ping, Stop>(fake, graft::WorkerSharing::Shared);
   auto handle = client->handle();
 
-  std::vector<std::pair<std::uint64_t, graft::Envelope>> delivered;
+  std::vector<DeliveredOutput> delivered;
   client->set_output_listener(
       [&delivered](std::uint64_t client_id, graft::Envelope output) {
         delivered.emplace_back(client_id, std::move(output));
@@ -310,20 +289,6 @@ TEST(ServiceTest, PortDeliversWorkerOutputsToTheClient) {
   auto decoded = pong::codec().decode_message(delivered[1].second.payload);
   ASSERT_TRUE(decoded.has_value());
   EXPECT_EQ(decoded->count, 5);
-}
-
-using DeliveredOutput = std::pair<std::uint64_t, graft::Envelope>;
-
-std::shared_ptr<graft::FakeWorkerTransport> counter_fake() {
-  auto fake = std::make_shared<graft::FakeWorkerTransport>();
-  fake->set_worker_builder(
-      std::type_index(typeid(CounterService)),
-      [](std::function<void(graft::Envelope)> on_output) {
-        auto worker = std::make_unique<graft::FakeWorker>();
-        worker->push_output = std::move(on_output);
-        return worker;
-      });
-  return fake;
 }
 
 // Label: behaviour-change — RED on base: connection-only routing (`src/transport.cpp:55-75`) delivers both replies to the first-enumerated client; discriminating: each Shared handle receives only its own `client_id` reply.
@@ -569,14 +534,7 @@ TEST(ServiceTest, SendOverMissingBuilderIsNoOp) {
 }
 
 TEST(ServiceTest, LastClientDropTerminatesTheWorker) {
-  auto fake = std::make_shared<graft::FakeWorkerTransport>();
-  fake->set_worker_builder(
-      std::type_index(typeid(CounterService)),
-      [](std::function<void(graft::Envelope)> on_output) {
-        auto worker = std::make_unique<graft::FakeWorker>();
-        worker->push_output = std::move(on_output);
-        return worker;
-      });
+  auto fake = counter_fake();
   auto client = graft::WorkerClient<CounterService>::create<Ping, Stop>(fake, graft::WorkerSharing::Shared);
 
   {
@@ -607,6 +565,9 @@ TEST(ServiceTest, WorkerHostAcceptRejectsBadPayloadWithoutPushingOutput) {
   graft::set_failure_callback([&reported](const graft::Failure& failure) {
     reported.push_back(failure);
   });
+  struct FailureCallbackReset {
+    ~FailureCallbackReset() { graft::reset_failure_callback(); }
+  } failure_callback_reset;
   graft::WorkerHost<CounterService> host(
       graft::detail::build_variant_decoder<Ping, Stop>(), CounterService{},
       [&pushed](graft::Envelope output) { pushed.push_back(std::move(output)); });
@@ -617,7 +578,6 @@ TEST(ServiceTest, WorkerHostAcceptRejectsBadPayloadWithoutPushingOutput) {
   ASSERT_EQ(reported.size(), 1u);
   EXPECT_FALSE(reported[0].is_fatal);
   EXPECT_EQ(reported[0].message, "worker message decode failed: {\"wrong\":1}");
-  graft::reset_failure_callback();
 }
 
 // Label: behaviour-change — RED on base: `void` return does not compile and the old code echoes the payload; discriminating: no `push_output`, one `report_recoverable`, `std::unexpected`.
@@ -627,6 +587,9 @@ TEST(ServiceTest, WorkerHostAcceptRejectsOutOfRangeVariantIndexWithoutPushingOut
   graft::set_failure_callback([&reported](const graft::Failure& failure) {
     reported.push_back(failure);
   });
+  struct FailureCallbackReset {
+    ~FailureCallbackReset() { graft::reset_failure_callback(); }
+  } failure_callback_reset;
   graft::WorkerHost<CounterService> host(
       graft::detail::build_variant_decoder<Ping, Stop>(), CounterService{},
       [&pushed](graft::Envelope output) { pushed.push_back(std::move(output)); });
@@ -636,7 +599,6 @@ TEST(ServiceTest, WorkerHostAcceptRejectsOutOfRangeVariantIndexWithoutPushingOut
   ASSERT_EQ(reported.size(), 1u);
   EXPECT_FALSE(reported[0].is_fatal);
   EXPECT_EQ(reported[0].message, "worker message decode failed: {}");
-  graft::reset_failure_callback();
 }
 
 }  // namespace

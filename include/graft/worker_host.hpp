@@ -10,7 +10,6 @@
 
 #include "graft/worker_service.hpp"
 #include "graft/error.hpp"
-#include "graft/failure_reporter.hpp"
 #include "graft/transport.hpp"
 
 namespace graft {
@@ -45,8 +44,7 @@ class WorkerHost {
     auto message = decoder_(envelope);
     if (!message.has_value()) {
       const DecodeError error = message.error();
-      FailureReporter::shared().report_recoverable("worker message decode failed: " +
-                                                   error.payload());
+      report_worker_decode_failure(error);
       return std::unexpected(error);
     }
     service_.update(message.value());

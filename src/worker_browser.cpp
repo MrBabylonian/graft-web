@@ -24,14 +24,48 @@ std::function<void(Envelope)>& worker_dispatch() {
   return dispatch;
 }
 
+std::vector<std::string>& worker_wrapper_urls() {
+  static std::vector<std::string> wrapper_urls;
+  return wrapper_urls;
+}
+
+BrowserWorkerSlot* find_worker_slot(std::int32_t slot_index) {
+  if (slot_index < 0) {
+    return nullptr;
+  }
+  std::vector<BrowserWorkerSlot>& slots = worker_slots();
+  const std::size_t index = static_cast<std::size_t>(slot_index);
+  if (index >= slots.size()) {
+    return nullptr;
+  }
+  return &slots[index];
+}
+
+BrowserWorkerSlot* find_worker_slot(std::size_t slot_index) {
+  if (slot_index > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max())) {
+    return nullptr;
+  }
+  return find_worker_slot(static_cast<std::int32_t>(slot_index));
+}
+
+void revoke_worker_wrapper_url(std::size_t slot_index) {
+  std::vector<std::string>& wrapper_urls = worker_wrapper_urls();
+  if (slot_index >= wrapper_urls.size()) {
+    return;
+  }
+  const std::string wrapper_url = std::exchange(wrapper_urls[slot_index], std::string{});
+  if (!wrapper_url.empty()) {
+    emscripten::val::global()["URL"].call<void>("revokeObjectURL", emscripten::val(wrapper_url));
+  }
+}
+
 bool is_javascript_object(const emscripten::val& value) {
   return !value.isNull() && !value.isUndefined() &&
          value.typeOf().as<std::string>() == "object";
 }
 
 bool is_javascript_number(const emscripten::val& value) {
-  return !value.isNull() && !value.isUndefined() &&
-         value.typeOf().as<std::string>() == "number";
+  return value.isNumber();
 }
 
 std::optional<Envelope> decode_worker_envelope(const emscripten::val& value) {
@@ -101,6 +135,7 @@ std::unique_ptr<WorkerConnection> BrowserWorkerTransport::spawn(
   blob_parts.call<void>("push", val(wrapper_script));
   val blob = val::global()["Blob"].new_(blob_parts, blob_options);
   val wrapper_url = val::global()["URL"].call<val>("createObjectURL", blob);
+  worker_wrapper_urls().push_back(wrapper_url.as<std::string>());
   val worker_options = val::object();
   worker_options.set("type", "module");
   slot.worker = val::global()["Worker"].new_(wrapper_url, worker_options);
@@ -127,11 +162,11 @@ BrowserWorkerConnection::BrowserWorkerConnection(std::unique_ptr<BrowserWorkerCo
   const std::size_t slot_index =
       control_ ? control_->slot_index : std::numeric_limits<std::size_t>::max();
   send = [slot_index](Envelope envelope) {
-    std::vector<BrowserWorkerSlot>& slots = worker_slots();
-    if (slot_index >= slots.size()) {
+    BrowserWorkerSlot* matched_slot = find_worker_slot(slot_index);
+    if (matched_slot == nullptr) {
       return;
     }
-    BrowserWorkerSlot& slot = slots[slot_index];
+    BrowserWorkerSlot& slot = *matched_slot;
     if (slot.terminated) {
       return;
     }
@@ -147,21 +182,22 @@ BrowserWorkerConnection::~BrowserWorkerConnection() {
   if (!control_) {
     return;
   }
-  std::vector<BrowserWorkerSlot>& slots = worker_slots();
-  if (control_->slot_index >= slots.size()) {
+  BrowserWorkerSlot* matched_slot = find_worker_slot(control_->slot_index);
+  if (matched_slot == nullptr) {
     return;
   }
-  BrowserWorkerSlot& slot = slots[control_->slot_index];
+  BrowserWorkerSlot& slot = *matched_slot;
   if (slot.terminated) {
     return;
   }
   slot.terminated = true;
   slot.sink = nullptr;
-  slot.pending.clear();
+  std::vector<Envelope>{}.swap(slot.pending);
   slot.worker.call<void>("removeEventListener", std::string{"message"}, slot.handler);
   slot.worker.call<void>("terminate");
   slot.handler = emscripten::val();
   slot.worker = emscripten::val();
+  revoke_worker_wrapper_url(control_->slot_index);
 }
 
 namespace detail {
@@ -193,11 +229,11 @@ extern "C" {
 
 EMSCRIPTEN_KEEPALIVE
 void graft_worker_ready(std::int32_t slot_index) {
-  std::vector<BrowserWorkerSlot>& slots = worker_slots();
-  if (slot_index < 0 || static_cast<std::size_t>(slot_index) >= slots.size()) {
+  BrowserWorkerSlot* matched_slot = find_worker_slot(slot_index);
+  if (matched_slot == nullptr) {
     return;
   }
-  BrowserWorkerSlot& slot = slots[static_cast<std::size_t>(slot_index)];
+  BrowserWorkerSlot& slot = *matched_slot;
   if (slot.terminated || slot.ready) {
     return;
   }
@@ -205,18 +241,19 @@ void graft_worker_ready(std::int32_t slot_index) {
   for (const Envelope& envelope : slot.pending) {
     slot.worker.call<void>("postMessage", worker_message_object(envelope));
   }
-  slot.pending.clear();
+  std::vector<Envelope>{}.swap(slot.pending);
+  revoke_worker_wrapper_url(static_cast<std::size_t>(slot_index));
 }
 
 EMSCRIPTEN_KEEPALIVE
 void graft_worker_output(std::int32_t slot_index, std::int32_t data_handle) {
   const emscripten::val value = emscripten::val::take_ownership(
       reinterpret_cast<emscripten::EM_VAL>(static_cast<std::uintptr_t>(data_handle)));
-  std::vector<BrowserWorkerSlot>& slots = worker_slots();
-  if (slot_index < 0 || static_cast<std::size_t>(slot_index) >= slots.size()) {
+  BrowserWorkerSlot* matched_slot = find_worker_slot(slot_index);
+  if (matched_slot == nullptr) {
     return;
   }
-  BrowserWorkerSlot& slot = slots[static_cast<std::size_t>(slot_index)];
+  BrowserWorkerSlot& slot = *matched_slot;
   if (slot.terminated) {
     return;
   }

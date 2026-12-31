@@ -1,41 +1,67 @@
 #pragma once
 
+#include <charconv>
 #include <expected>
-#include <exception>
 #include <functional>
 #include <string>
+#include <string_view>
+#include <type_traits>
 #include <utility>
 #include <variant>
 
+#include "graft/transport.hpp"
 #include "graft/worker_service.hpp"
 
 // The shared Fibonacci worker service: FibRequest asks for fib(n), and
 // FibResult carries the computed value back to every client.
+
+namespace fib_service_detail {
+
+// Decodes the canonical {"<key>":N} payload for one integer field. The
+// slice between the key marker and the closing brace must be a complete
+// base-10 integer: trailing or extra characters, fractions and
+// non-numeric text reject with the offending payload. Negative values
+// reject too, because fib would recurse toward negative infinity.
+inline std::expected<int, graft::DecodeError> decode_integer_field(const std::string& json,
+                                                                  std::string_view key) {
+  const std::string marker = "{\"" + std::string(key) + "\":";
+  if (!json.starts_with(marker) || !json.ends_with('}')) {
+    return std::unexpected{graft::DecodeError{json}};
+  }
+  const std::string_view digits =
+      std::string_view{json}.substr(marker.size(), json.size() - marker.size() - 1);
+  if (digits.empty() || digits.front() == '-') {
+    return std::unexpected{graft::DecodeError{json}};
+  }
+  int value = 0;
+  const char* const digits_end = digits.data() + digits.size();
+  const auto parsed = std::from_chars(digits.data(), digits_end, value);
+  if (parsed.ec != std::errc{} || parsed.ptr != digits_end) {
+    return std::unexpected{graft::DecodeError{json}};
+  }
+  return value;
+}
+
+inline std::string encode_integer_field(std::string_view key, int value) {
+  return "{\"" + std::string(key) + "\":" + std::to_string(value) + "}";
+}
+
+}  // namespace fib_service_detail
 
 struct FibRequest {
   int n{0};
 
   struct Codec {
     static std::string encode_message(const FibRequest& message) {
-      return "{\"n\":" + std::to_string(message.n) + "}";
+      return fib_service_detail::encode_integer_field("n", message.n);
     }
 
     static std::expected<FibRequest, graft::DecodeError> decode_message(const std::string& json) {
-      const std::string marker = "\"n\":";
-      const auto value_start = json.find(marker);
-      if (value_start == std::string::npos) {
-        return std::unexpected{graft::DecodeError{json}};
+      auto value = fib_service_detail::decode_integer_field(json, "n");
+      if (!value) {
+        return std::unexpected{value.error()};
       }
-      const auto digits_start = value_start + marker.size();
-      const auto digits_end = json.find('}', digits_start);
-      if (digits_end == std::string::npos) {
-        return std::unexpected{graft::DecodeError{json}};
-      }
-      try {
-        return FibRequest{std::stoi(json.substr(digits_start, digits_end - digits_start))};
-      } catch (const std::exception&) {
-        return std::unexpected{graft::DecodeError{json}};
-      }
+      return FibRequest{*value};
     }
   };
 
@@ -50,25 +76,15 @@ struct FibResult {
 
   struct Codec {
     static std::string encode_message(const FibResult& message) {
-      return "{\"value\":" + std::to_string(message.value) + "}";
+      return fib_service_detail::encode_integer_field("value", message.value);
     }
 
     static std::expected<FibResult, graft::DecodeError> decode_message(const std::string& json) {
-      const std::string marker = "\"value\":";
-      const auto value_start = json.find(marker);
-      if (value_start == std::string::npos) {
-        return std::unexpected{graft::DecodeError{json}};
+      auto value = fib_service_detail::decode_integer_field(json, "value");
+      if (!value) {
+        return std::unexpected{value.error()};
       }
-      const auto digits_start = value_start + marker.size();
-      const auto digits_end = json.find('}', digits_start);
-      if (digits_end == std::string::npos) {
-        return std::unexpected{graft::DecodeError{json}};
-      }
-      try {
-        return FibResult{std::stoi(json.substr(digits_start, digits_end - digits_start))};
-      } catch (const std::exception&) {
-        return std::unexpected{graft::DecodeError{json}};
-      }
+      return FibResult{*value};
     }
   };
 
@@ -83,13 +99,22 @@ class FibonacciService {
   using Message = std::variant<FibRequest, FibResult>;
 
   void update(Message message) {
-    if (const auto* request = std::get_if<FibRequest>(&message)) {
-      if (push_output_) {
-        const int value = fib(request->n);
-        push_output_(graft::Envelope{
-            1, FibResult::codec().encode_message(FibResult{value}), 0, 0});
-      }
-    }
+    std::visit(
+        [this](const auto& alternative) {
+          using MessageType = std::decay_t<decltype(alternative)>;
+          if constexpr (std::is_same_v<MessageType, FibRequest>) {
+            if (!push_output_) {
+              return;
+            }
+            const int value = fib(alternative.n);
+            push_output_(graft::Envelope{
+                graft::detail::message_variant_index<FibResult, Message>,
+                FibResult::codec().encode_message(FibResult{value}), 0, 0});
+          } else if constexpr (std::is_same_v<MessageType, FibResult>) {
+            // Results from the worker need no reply.
+          }
+        },
+        message);
   }
 
   void set_output_sink(std::function<void(graft::Envelope)> sink) {

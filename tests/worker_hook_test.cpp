@@ -197,24 +197,39 @@ TEST(WorkerHook, OutputDecodesAndInvokesLatestCallback) {
 TEST(WorkerHook, DecodeFailureReportsAndDoesNotInvokeCallback) {
   // The fake worker echoes every send through the installed listener
   // (its push_output is the spawn sink), so handle.send(Ping{1})
-  // itself delivers a valid Ping and invokes the callback once.
-  // Pin that baseline, then reset the counters before injecting the
-  // malformed output, so the assertions below measure only the
-  // malformed delivery.
+  // itself delivers a valid Ping, invokes the callback once and queues
+  // one rerender. Pin that baseline and flush it, then reset the
+  // counters before injecting the malformed output, so the assertions
+  // below measure only the malformed delivery: no callback, no rerender
+  // scheduled through the queued flush strategy, one failure report.
   auto fake = hook_counter_fake();
   int callback_count = 0;
   int render_count = 0;
   std::vector<graft::Failure> reported;
   graft::WorkerClient<HookCounterService>::Handle handle;
-  RenderHarness harness([&fake, &handle, &callback_count, &render_count] {
-    ++render_count;
-    handle = use_worker<HookCounterService, Ping, Pong>(
-        fake, [&callback_count](HookMessage) { ++callback_count; });
-    return text_node("body");
-  });
-  ASSERT_TRUE(harness.render().has_value());
+  auto make_component = [&fake, &handle, &callback_count, &render_count] {
+    return std::make_unique<ComponentInstance<std::function<Node()>>>(
+        std::function<Node()>([&fake, &handle, &callback_count, &render_count] {
+          ++render_count;
+          handle = use_worker<HookCounterService, Ping, Pong>(
+              fake, [&callback_count](HookMessage) { ++callback_count; });
+          return text_node("body");
+        }));
+  };
+  FakeDom fake_dom;
+  auto parent = fake_dom.create_element("main", std::nullopt);
+  ASSERT_TRUE(parent.has_value());
+  QueuedFlushStrategy queued;
+  auto root = RenderRoot::create(
+      fake_dom,
+      Node{ComponentNode{.construct_component =
+                             std::function<std::unique_ptr<ComponentBase>()>(make_component)}},
+      *parent);
+  ASSERT_TRUE(root.has_value());
+  ASSERT_EQ(render_count, 1);
   handle.send(Ping{1});
   EXPECT_EQ(callback_count, 1);  // baseline: the echoed Ping
+  queued.run_pending();
   callback_count = 0;
   const int renders_before = render_count;
   graft::set_failure_callback([&reported](const graft::Failure& failure) {
@@ -224,6 +239,7 @@ TEST(WorkerHook, DecodeFailureReportsAndDoesNotInvokeCallback) {
     ~FailureCallbackReset() { graft::reset_failure_callback(); }
   } failure_callback_reset;
   fake->workers()[0]->push_output(graft::Envelope{1, "{\"wrong\":1}", 0, 0});
+  queued.run_pending();
   EXPECT_EQ(callback_count, 0);
   EXPECT_EQ(render_count, renders_before);
   ASSERT_EQ(reported.size(), 1u);

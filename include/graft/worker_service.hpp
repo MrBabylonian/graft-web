@@ -8,6 +8,8 @@
 #include <type_traits>
 #include <variant>
 
+#include "graft/failure_reporter.hpp"
+
 namespace graft {
 
 // Returned when a message crossing the worker service transport fails to
@@ -22,6 +24,13 @@ class DecodeError {
  private:
   std::string payload_;
 };
+
+// Reports one worker message decode failure through the shared failure
+// reporter, naming the payload that failed. The worker host and the
+// use_worker listener share this report.
+inline void report_worker_decode_failure(const DecodeError& error) {
+  FailureReporter::shared().report_recoverable("worker message decode failed: " + error.payload());
+}
 
 // One worker service class defines this shape:
 //

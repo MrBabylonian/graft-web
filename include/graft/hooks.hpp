@@ -15,7 +15,6 @@
 
 #include "graft/dom.hpp"
 #include "graft/element_ref.hpp"
-#include "graft/failure_reporter.hpp"
 #include "graft/scope.hpp"
 #include "graft/state.hpp"
 #include "graft/transport.hpp"
@@ -317,6 +316,7 @@ template <typename Service, typename... MessageTypes>
 std::pair<std::shared_ptr<WorkerClient<Service>>, std::shared_ptr<WorkerHookDispatch<Service>>>
 acquire_worker_client(const std::shared_ptr<WorkerTransport>& transport, WorkerSharing sharing) {
   auto& cache = access_worker_client_cache<Service>();
+  std::erase_if(cache, [](const auto& entry) { return entry.second.client.expired(); });
   const WorkerClientCacheKey<Service> key{.transport = transport.get(),
                                           .service_type = typeid(Service),
                                           .sharing = sharing};
@@ -359,6 +359,8 @@ typename WorkerClient<Service>::Handle use_worker(
     auto [client, dispatch] = acquire_worker_client<Service, MessageTypes...>(transport, sharing);
     state->client = client;
     state->handle = client->handle();
+    std::erase_if(dispatch->hooks_by_client_id,
+                  [](const auto& entry) { return entry.second.expired(); });
     dispatch->hooks_by_client_id[state->handle.client_id()] = state;
     if (!dispatch->listener_installed) {
       dispatch->listener_installed = true;
@@ -382,8 +384,7 @@ typename WorkerClient<Service>::Handle use_worker(
             }
             auto decoded = live_client->decode(output);
             if (!decoded.has_value()) {
-              FailureReporter::shared().report_recoverable(
-                  "worker message decode failed: " + decoded.error().payload());
+              report_worker_decode_failure(decoded.error());
               return;
             }
             if (live_state->on_message) {
@@ -397,7 +398,7 @@ typename WorkerClient<Service>::Handle use_worker(
     state->listener_installed = true;
   }
   // Every render, including the first:
-  state->on_message = on_message;
+  state->on_message = std::move(on_message);
   state->rerender = scope.rerender_trigger();
   return state->handle;
 }
