@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>directives example</title></head>
+<body>
+<main id="app"></main>
+<aside id="overlay"></aside>
+<script type="module">
+import createModule from '../build/wasm/directives_example.js';
+await createModule();
+window.__wasmDone = true;
+</script>
+</body></html>

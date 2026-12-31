@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>passive listeners example</title></head>
+<body>
+<main id="app"></main>
+<aside id="nonpassive-host"></aside>
+<script type="module">
+import createModule from '../build/wasm/passive_listeners_example.js';
+await createModule();
+window.__wasmDone = true;
+</script>
+</body></html>
