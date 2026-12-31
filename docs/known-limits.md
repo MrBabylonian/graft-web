@@ -1,9 +1,10 @@
 # Known limits
 
-1. **Nothing awaits async work for you.** `PendingWork` is the building
-   block: a component calls `suspend(pending_work)`, and the code doing
-   the work calls `complete()`. A boundary waits for as long as
-   `complete()` is not called.
+1. **Async work through a task hook.** `use_task` starts a task and
+   suspends the component through `PendingWork` until the task
+   finishes, then exposes its value or captured error. Changing the
+   dependency list cancels the old task, and a stale result is not
+   delivered.
 2. **Hydration: a client may not suspend over server content.** When the
    server rendered a boundary's children, the client's first render of
    them must not suspend. It renders nothing, so the server's markup has
@@ -46,8 +47,11 @@
 11. **`foreignObject` behind a component.** `graft-transpile` writes the
     SVG namespace on markup passed to a component inside `<svg>`, so a
     component that wraps it in `foreignObject` still gets SVG elements.
-12. **Context from markup.** `use_context` reads what components provide
-    with `provide_context`, not the values of the `Provide` markup node.
+12. **Markup context.** `use_context` reads the values of `Provide`
+    markup nodes as well as values components publish with
+    `provide_context`. The nearest provider wins, and the reconciler,
+    server renderer and hydration agree. A changed value reaches
+    descendants on their next render.
 13. **Tables.** An HTML parser adds `<tbody>` around rows written straight
     inside `<table>`, so hydrating such a server render fails. Write the
     `<tbody>` yourself.
