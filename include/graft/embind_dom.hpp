@@ -72,8 +72,11 @@ class BrowserDom final : public Dom {
   void notify_location_changed() override;
 
   std::expected<void, DomError> set_event_listener(DomNodeId node_id, std::string_view event_name,
-                                                   DomEventListener listener) override;
+                                                   DomEventListener listener,
+                                                   bool passive = false) override;
 
+  std::expected<void, DomError> remove_event_listener(DomNodeId node_id,
+                                                      std::string_view event_name) override;
 
   // The <body> element, for mounting the render root.
   emscripten::val body() const;
@@ -112,6 +115,7 @@ class BrowserDom final : public Dom {
     // Negative until the first attach allocates one; a map entry is
     // created value-initialised, and zero is a real slot.
     std::int32_t slot{-1};
+    bool passive{false};
   };
   std::map<DomNodeId, std::map<std::string, AttachedListener>> attached_listeners_;
 

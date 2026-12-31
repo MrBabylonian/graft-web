@@ -31,6 +31,7 @@ class FakeDom final : public Dom {
     // attachment order.
     std::vector<std::string> listener_types;
     std::map<std::string, DomEventListener> listeners;
+    std::map<std::string, bool> listener_passive;
   };
 
   // History: a session stack with a current index, mirroring the
@@ -228,10 +229,11 @@ class FakeDom final : public Dom {
   }
 
   // Attaches the capture-phase listener the dispatch layer would
-  // put on the root, recording the event type on the node so tests
-  // can assert which listeners exist.
+  // put on the root, recording the event type and passive mode on the
+  // node so tests can assert which listeners exist.
   std::expected<void, DomError> set_event_listener(DomNodeId node_id, std::string_view event_name,
-                                                    DomEventListener listener) override {
+                                                    DomEventListener listener,
+                                                    bool passive = false) override {
     const auto iterator = nodes_.find(node_id);
     if (iterator == nodes_.end()) {
       return reject(DomErrorKind::NodeNotFound, "node not found");
@@ -243,7 +245,45 @@ class FakeDom final : public Dom {
       listener_types.push_back(std::string{event_name});
     }
     iterator->second.listeners[std::string{event_name}] = std::move(listener);
+    iterator->second.listener_passive[std::string{event_name}] = passive;
     return {};
+  }
+
+  std::expected<void, DomError> remove_event_listener(DomNodeId node_id,
+                                                      std::string_view event_name) override {
+    const auto iterator = nodes_.find(node_id);
+    if (iterator == nodes_.end()) {
+      return reject(DomErrorKind::NodeNotFound, "node not found");
+    }
+    const std::string type_name{event_name};
+    std::erase(iterator->second.listener_types, type_name);
+    iterator->second.listeners.erase(type_name);
+    iterator->second.listener_passive.erase(type_name);
+    return {};
+  }
+
+  // True when a listener is attached for (node_id, event_name).
+  [[nodiscard]] bool has_listener(DomNodeId node_id, std::string_view event_name) const {
+    const FakeNode* node = find_node(node_id);
+    if (node == nullptr) {
+      return false;
+    }
+    return node->listeners.contains(std::string{event_name});
+  }
+
+  // The passive flag of the attached listener, or std::nullopt when
+  // no listener is attached for (node_id, event_name).
+  [[nodiscard]] std::optional<bool> listener_is_passive(DomNodeId node_id,
+                                                        std::string_view event_name) const {
+    const FakeNode* node = find_node(node_id);
+    if (node == nullptr) {
+      return std::nullopt;
+    }
+    const auto iterator = node->listener_passive.find(std::string{event_name});
+    if (iterator == node->listener_passive.end()) {
+      return std::nullopt;
+    }
+    return iterator->second;
   }
 
   // Simulates the browser dom's delivery of a real event that

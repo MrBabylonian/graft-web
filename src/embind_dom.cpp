@@ -480,7 +480,8 @@ std::expected<std::optional<NodeIdentity>, DomError> BrowserDom::node_identity(
 
 std::expected<void, DomError> BrowserDom::set_event_listener(DomNodeId node_id,
                                                              std::string_view event_name,
-                                                             DomEventListener listener) {
+                                                             DomEventListener listener,
+                                                             bool passive) {
   auto target = node(node_id);
   if (!target) return std::unexpected(target.error());
 
@@ -560,10 +561,35 @@ std::expected<void, DomError> BrowserDom::set_event_listener(DomNodeId node_id,
   const std::string parked_name = "__graft_listener_fn_" + std::to_string(slot);
   val handler = val::global(parked_name.c_str());
   attached.handler = handler;
+  attached.passive = passive;
   // The handle is all that needs the function from here on.
   global().delete_(parked_name);
-  target->call<void>(
-      "addEventListener", event_name_str, handler, true);
+  emscripten::val options = emscripten::val::global("Object").new_();
+  options.set("capture", true);
+  options.set("passive", passive);
+  target->call<void>("addEventListener", event_name_str, handler, options);
+  return {};
+}
+
+std::expected<void, DomError> BrowserDom::remove_event_listener(DomNodeId node_id,
+                                                                std::string_view event_name) {
+  auto target = node(node_id);
+  if (!target) return std::unexpected(target.error());
+
+  const std::string event_name_str{event_name};
+  const auto node_iterator = attached_listeners_.find(node_id);
+  if (node_iterator == attached_listeners_.end()) {
+    return {};
+  }
+  const auto listener_iterator = node_iterator->second.find(event_name_str);
+  if (listener_iterator == node_iterator->second.end()) {
+    return {};
+  }
+  AttachedListener& attached = listener_iterator->second;
+  if (!attached.handler.isUndefined() && !attached.handler.isNull()) {
+    target->call<void>("removeEventListener", event_name_str, attached.handler, true);
+  }
+  node_iterator->second.erase(listener_iterator);
   return {};
 }
 
