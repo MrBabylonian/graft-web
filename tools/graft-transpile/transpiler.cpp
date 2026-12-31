@@ -1,6 +1,7 @@
 #include "transpiler.hpp"
 
 #include <optional>
+#include <vector>
 
 #include "digit_separator.hpp"
 #include "graft/error.hpp"
@@ -92,13 +93,86 @@ bool is_name_character(char character) {
          (character >= '0' && character <= '9') || character == '_' || character == '-';
 }
 
+bool is_whitespace_character(char character) {
+  return character == ' ' || character == '\t' || character == '\n' || character == '\r';
+}
+
+bool is_directive_character(char character) {
+  return (character >= 'A' && character <= 'Z') || (character >= 'a' && character <= 'z') ||
+         (character >= '0' && character <= '9') || character == '_';
+}
+
+std::optional<std::size_t> match_known_directive(std::string_view source, std::size_t position) {
+  if (position >= source.size() || source[position] != '@') {
+    return std::nullopt;
+  }
+  std::size_t end = position + 1;
+  while (end < source.size() && is_directive_character(source[end])) {
+    ++end;
+  }
+  if (end == position + 1) {
+    return std::nullopt;
+  }
+  if (!is_known_directive_name(source.substr(position + 1, end - position - 1))) {
+    return std::nullopt;
+  }
+  return end;
+}
+
+std::expected<std::size_t, TranspileError> scan_directive_header(std::string_view source,
+                                                                 std::size_t open_paren) {
+  std::size_t index = open_paren + 1;
+  int depth = 1;
+  while (index < source.size()) {
+    const char current = source[index];
+    if (current == '"' || (current == '\'' && !is_digit_separator(source, index))) {
+      std::size_t literal_end = source.size();
+      if (!skip_quoted_literal_checked(source, index, current, literal_end)) {
+        return make_error(current == '"' ? TranspileErrorKind::UnterminatedString
+                                         : TranspileErrorKind::UnterminatedExpression,
+                          current == '"' ? index : open_paren,
+                          current == '"' ? "unterminated string literal"
+                                         : "unterminated directive header");
+      }
+      index = literal_end;
+      continue;
+    }
+    if (current == '/' && index + 1 < source.size() && source[index + 1] == '/') {
+      index = skip_line_comment(source, index);
+      continue;
+    }
+    if (current == '/' && index + 1 < source.size() && source[index + 1] == '*') {
+      const std::size_t closing = source.find("*/", index + 2);
+      if (closing == std::string_view::npos) {
+        return make_error(TranspileErrorKind::UnterminatedExpression, open_paren,
+                          "unterminated directive header");
+      }
+      index = closing + 2;
+      continue;
+    }
+    if (current == '(') {
+      ++depth;
+    } else if (current == ')') {
+      --depth;
+      if (depth == 0) {
+        return index + 1;
+      }
+    }
+    ++index;
+  }
+  return make_error(TranspileErrorKind::UnterminatedExpression, open_paren,
+                    "unterminated directive header");
+}
+
 // Finds the index just past the '}' that closes the @markup block whose
 // opening brace is at brace_start. The scan is markup-aware: quotes
 // and comment markers inside text are ordinary characters, and
 // quoted literals and comments are only skipped inside tag attribute
-// strings and {expression} regions, where they are C++ code. A '}'
-// closes the block only when no element is open, because the parser
-// accepts '}' inside element text.
+// strings, directive headers and {expression} regions, where they are
+// C++ code. A '}' closes a directive body only when no element inside
+// that body is open, and closes the block only when no element or
+// directive body is open, because the parser accepts '}' inside element
+// text.
 std::expected<std::size_t, TranspileError> find_block_end(std::string_view source,
                                                            std::size_t brace_start,
                                                            std::size_t block_start) {
@@ -108,16 +182,59 @@ std::expected<std::size_t, TranspileError> find_block_end(std::string_view sourc
   int expression_depth = 0;
   std::size_t expression_start = 0;
   int element_depth = 0;
+  // Element depth where each open directive body started; a '}' closes
+  // the innermost body only at that depth.
+  std::vector<int> directive_body_element_depths;
+  bool at_node_start = true;
   TagPhase tag_phase = TagPhase::Name;
   bool in_closing_tag = false;
   int type_depth = 0;
   while (index < source.size()) {
     const char current = source[index];
     if (state == BlockScanState::Markup) {
+      if (is_whitespace_character(current)) {
+        ++index;
+        continue;
+      }
+      if (at_node_start && current == '@') {
+        if (const auto directive_end = match_known_directive(source, index)) {
+          const std::string_view directive_name =
+              source.substr(index + 1, *directive_end - index - 1);
+          std::size_t next_index = *directive_end;
+          if (directive_name == "if" || directive_name == "for" || directive_name == "portal" ||
+              directive_name == "suspense") {
+            std::size_t header_start = next_index;
+            while (header_start < source.size() && is_whitespace_character(source[header_start])) {
+              ++header_start;
+            }
+            if (header_start < source.size() && source[header_start] == '(') {
+              const auto header_end = scan_directive_header(source, header_start);
+              if (!header_end.has_value()) {
+                return std::unexpected<TranspileError>{header_end.error()};
+              }
+              next_index = *header_end;
+            }
+          }
+          std::size_t body_start = next_index;
+          while (body_start < source.size() && is_whitespace_character(source[body_start])) {
+            ++body_start;
+          }
+          if (body_start < source.size() && source[body_start] == '{') {
+            directive_body_element_depths.push_back(element_depth);
+            at_node_start = true;
+            index = body_start + 1;
+            continue;
+          }
+          index = next_index;
+          at_node_start = true;
+          continue;
+        }
+      }
       if (current == '<') {
         state = BlockScanState::Tag;
         tag_phase = TagPhase::Name;
         type_depth = 0;
+        at_node_start = false;
         if (index + 1 < source.size() && source[index + 1] == '/') {
           in_closing_tag = true;
           index += 2;
@@ -132,9 +249,26 @@ std::expected<std::size_t, TranspileError> find_block_end(std::string_view sourc
         expression_return = BlockScanState::Markup;
         expression_depth = 1;
         expression_start = index;
-      } else if (current == '}' && element_depth == 0) {
-        return index + 1;
+        at_node_start = false;
+        ++index;
+        continue;
       }
+      if (current == '}') {
+        if (!directive_body_element_depths.empty() &&
+            element_depth == directive_body_element_depths.back()) {
+          directive_body_element_depths.pop_back();
+          at_node_start = true;
+          ++index;
+          continue;
+        }
+        if (element_depth == 0 && directive_body_element_depths.empty()) {
+          return index + 1;
+        }
+        at_node_start = false;
+        ++index;
+        continue;
+      }
+      at_node_start = false;
       ++index;
       continue;
     }
@@ -172,6 +306,7 @@ std::expected<std::size_t, TranspileError> find_block_end(std::string_view sourc
       if (current == '/' && index + 1 < source.size() && source[index + 1] == '>') {
         // Self-closing tag: element depth does not change.
         state = BlockScanState::Markup;
+        at_node_start = true;
         index += 2;
         continue;
       }
@@ -184,6 +319,7 @@ std::expected<std::size_t, TranspileError> find_block_end(std::string_view sourc
           ++element_depth;
         }
         state = BlockScanState::Markup;
+        at_node_start = true;
         ++index;
         continue;
       }
@@ -197,11 +333,9 @@ std::expected<std::size_t, TranspileError> find_block_end(std::string_view sourc
         ++index;
         continue;
       }
-      if (tag_phase == TagPhase::Name &&
-          (current == ' ' || current == '\t' || current == '\n' || current == '\r')) {
+      if (tag_phase == TagPhase::Name && is_whitespace_character(current)) {
         tag_phase = TagPhase::AfterName;
-      } else if (tag_phase == TagPhase::AfterName &&
-                 current != ' ' && current != '\t' && current != '\n' && current != '\r') {
+      } else if (tag_phase == TagPhase::AfterName && !is_whitespace_character(current)) {
         tag_phase = TagPhase::Attributes;
       } else if (tag_phase == TagPhase::Name && !is_name_character(current)) {
         tag_phase = TagPhase::Attributes;
@@ -242,6 +376,9 @@ std::expected<std::size_t, TranspileError> find_block_end(std::string_view sourc
       --expression_depth;
       if (expression_depth == 0) {
         state = expression_return;
+        if (state == BlockScanState::Markup) {
+          at_node_start = true;
+        }
       }
     }
     ++index;

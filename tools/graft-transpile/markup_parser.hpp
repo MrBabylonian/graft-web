@@ -10,6 +10,9 @@
 
 namespace graft::transpile {
 
+// True for the directive names recognised at a node start.
+[[nodiscard]] bool is_known_directive_name(std::string_view name);
+
 // Parses the inner text of one @markup{...} block and emits one
 // builder chain. source_offset is the 0-based byte offset of
 // markup.front() in the original source, used in error messages.
@@ -39,9 +42,17 @@ class MarkupParser {
   };
 
   [[nodiscard]] std::expected<std::string, TranspileError> parse_node(std::string_view foreign_namespace,
-                                                                        std::size_t depth) const;
+                                                                       std::size_t depth,
+                                                                       bool inside_directive_body = false) const;
   [[nodiscard]] std::expected<std::string, TranspileError> parse_element(std::string_view foreign_namespace,
                                                                           std::size_t depth) const;
+  [[nodiscard]] std::expected<std::string, TranspileError> parse_directive(
+      std::string_view foreign_namespace, std::size_t depth) const;
+  [[nodiscard]] std::expected<std::string, TranspileError> parse_parenthesized_header(
+      std::string_view directive_name) const;
+  [[nodiscard]] std::expected<std::vector<std::string>, TranspileError> parse_directive_body(
+      std::string_view foreign_namespace, std::size_t depth, std::size_t directive_start) const;
+  [[nodiscard]] static std::string directive_body_node(const std::vector<std::string>& children);
   [[nodiscard]] std::expected<std::string, TranspileError> parse_dom_element(
       std::string_view tag_name, std::string_view foreign_namespace, std::size_t depth,
       std::size_t element_start) const;
