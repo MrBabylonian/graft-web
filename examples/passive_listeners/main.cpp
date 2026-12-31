@@ -11,7 +11,6 @@
 #include "graft/builder.hpp"
 #include "graft/component.hpp"
 #include "graft/embind_dom.hpp"
-#include "graft/hooks.hpp"
 #include "graft/mounted_app.hpp"
 #include "graft/scheduler.hpp"
 #include "graft/state.hpp"
@@ -40,35 +39,38 @@ int main() {
   const auto app_body = [portal_target] {
     const State<int> passive_count = use_state<int>(0);
     const State<int> nonpassive_count = use_state<int>(0);
+    Node passive_zone =
+        element("div")
+            .attribute("id", "passive-zone")
+            .event("wheel",
+                   [passive_count](Event& event) {
+                     event.prevent_default();
+                     passive_count.set(passive_count.get() + 1);
+                   },
+                   true)
+            .build();
+    Node nonpassive_zone =
+        element("div")
+            .attribute("id", "nonpassive-zone")
+            .event("wheel",
+                   [nonpassive_count](Event& event) {
+                     event.prevent_default();
+                     nonpassive_count.set(nonpassive_count.get() + 1);
+                   },
+                   false)
+            .child(element("p")
+                       .attribute("id", "nonpassive-count")
+                       .child(text_node(std::to_string(nonpassive_count.get())))
+                       .build())
+            .build();
     return element("div")
         .attribute("id", "passive-root")
-        .child(element("div")
-                   .attribute("id", "passive-zone")
-                   .event("wheel",
-                          [passive_count](Event& event) {
-                            event.prevent_default();
-                            passive_count.set(passive_count.get() + 1);
-                          },
-                          true)
-                   .build())
+        .child(std::move(passive_zone))
         .child(element("p")
                    .attribute("id", "passive-count")
                    .child(text_node(std::to_string(passive_count.get())))
                    .build())
-        .child(portal(element("div")
-                          .attribute("id", "nonpassive-zone")
-                          .event("wheel",
-                                 [nonpassive_count](Event& event) {
-                                   event.prevent_default();
-                                   nonpassive_count.set(nonpassive_count.get() + 1);
-                                 },
-                                 false)
-                          .child(element("p")
-                                     .attribute("id", "nonpassive-count")
-                                     .child(text_node(std::to_string(nonpassive_count.get())))
-                                     .build())
-                          .build(),
-                      portal_target))
+        .child(portal(std::move(nonpassive_zone), portal_target))
         .build();
   };
 

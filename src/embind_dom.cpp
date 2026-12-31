@@ -139,6 +139,10 @@ bool is_javascript_object(const val& value) {
   return !value.isNull() && value.typeOf().as<std::string>() == "object";
 }
 
+bool has_live_handler(const val& handler) {
+  return !handler.isUndefined() && !handler.isNull();
+}
+
 std::vector<std::string> read_file_names(const val& target) {
   const val files = target["files"];
   if (!is_javascript_object(files)) {
@@ -298,6 +302,13 @@ std::expected<emscripten::val, DomError> BrowserDom::node(DomNodeId id) const {
     return std::unexpected(DomError{DomErrorKind::NodeNotFound, "unknown node id"});
   }
   return registry_[id.value];
+}
+
+void BrowserDom::detach_listener(const emscripten::val& target, const std::string& event_name,
+                                 const emscripten::val& handler) {
+  if (has_live_handler(handler)) {
+    target.call<void>("removeEventListener", event_name, handler, true);
+  }
 }
 
 DomNodeId BrowserDom::register_node(emscripten::val node) const {
@@ -491,9 +502,7 @@ std::expected<void, DomError> BrowserDom::set_event_listener(DomNodeId node_id,
   // Replacement: detach the previous JS handler before parking a
   // new one, mirroring the Dom contract that set_event_listener
   // replaces any listener already attached for the type.
-  if (!attached.handler.isUndefined() && !attached.handler.isNull()) {
-    target->call<void>("removeEventListener", event_name_str, attached.handler, true);
-  }
+  detach_listener(*target, event_name_str, attached.handler);
 
   // The listener is told every node from the event target upwards
   // that carries one of this dom's identities (the attribute holds
@@ -586,10 +595,11 @@ std::expected<void, DomError> BrowserDom::remove_event_listener(DomNodeId node_i
     return {};
   }
   AttachedListener& attached = listener_iterator->second;
-  if (!attached.handler.isUndefined() && !attached.handler.isNull()) {
-    target->call<void>("removeEventListener", event_name_str, attached.handler, true);
-  }
+  detach_listener(*target, event_name_str, attached.handler);
   node_iterator->second.erase(listener_iterator);
+  if (node_iterator->second.empty()) {
+    attached_listeners_.erase(node_iterator);
+  }
   return {};
 }
 

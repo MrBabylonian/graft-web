@@ -27,7 +27,10 @@ class EventDelegator {
   EventDelegator& operator=(const EventDelegator&) = delete;
 
   // Makes bindings the handlers of element_id, answered for by the
-  // listener on capture_root. An empty list leaves it with none.
+  // listener on capture_root: attaches, reattaches with a new passive
+  // mode, or removes the listener as the bindings require. An empty
+  // list leaves the element with none. Returns the first DomError from
+  // a listener change; the stored bindings stay in place on failure.
   std::expected<void, DomError> bind(DomNodeId element_id, DomNodeId capture_root,
                                      const std::vector<EventBinding>& bindings);
 
@@ -60,10 +63,20 @@ class EventDelegator {
   [[nodiscard]] std::optional<bool> desired_passive(DomNodeId capture_root,
                                                     const std::string& event_name) const;
 
+  // The listener body for (capture_root, event_name), bound to this
+  // delegator through its liveness token.
+  [[nodiscard]] DomEventListener make_listener(DomNodeId capture_root,
+                                               const std::string& event_name);
+
   // Attaches, reattaches with a new passive flag, or removes the
   // listener for one pair so it matches the current bindings.
   std::expected<void, DomError> sync_listener(DomNodeId capture_root,
                                               const std::string& event_name);
+
+  // Syncs the listeners of every (capture root, event type) pair in
+  // order, attempts every pair, and returns the first DomError.
+  std::expected<void, DomError> sync_bindings(
+      const std::vector<std::pair<DomNodeId, std::string>>& listener_pairs);
 
   Dom& dom_;
   std::map<DomNodeId, ElementBindings> bindings_;

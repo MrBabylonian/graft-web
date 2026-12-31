@@ -264,11 +264,7 @@ class FakeDom final : public Dom {
 
   // True when a listener is attached for (node_id, event_name).
   [[nodiscard]] bool has_listener(DomNodeId node_id, std::string_view event_name) const {
-    const FakeNode* node = find_node(node_id);
-    if (node == nullptr) {
-      return false;
-    }
-    return node->listeners.contains(std::string{event_name});
+    return listener_is_passive(node_id, event_name).has_value();
   }
 
   // The passive flag of the attached listener, or std::nullopt when

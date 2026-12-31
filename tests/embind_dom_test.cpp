@@ -739,7 +739,7 @@ int main() {
   // The WheelEvent constructor takes an options object; build it
   // with cancelable and bubbles set so preventDefault is in play.
   auto cancelable_wheel = []() {
-    val options = val::global("Object").new_();
+    val options = val::object();
     options.set("cancelable", true);
     options.set("bubbles", true);
     return val::global("WheelEvent").new_(std::string{"wheel"}, options);

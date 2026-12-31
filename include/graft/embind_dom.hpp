@@ -105,6 +105,11 @@ class BrowserDom final : public Dom {
   std::expected<emscripten::val, DomError> node(DomNodeId id) const;
   DomNodeId register_node(emscripten::val node) const;
 
+  // Detaches the live JS handler for one event type from target,
+  // when one is attached.
+  static void detach_listener(const emscripten::val& target, const std::string& event_name,
+                              const emscripten::val& handler);
+
   mutable std::vector<emscripten::val> registry_;
 
   // Live capture listeners per node, keyed by event name. Tracks the
