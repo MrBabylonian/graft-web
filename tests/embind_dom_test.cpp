@@ -752,6 +752,25 @@ int main() {
   CHECK(dom.node_val(*nonpassive_root).call<bool>("dispatchEvent", cancelable_wheel()));
   CHECK(nonpassive_fired == 1);
 
+  // Replacing a listener on the same (node, event type) with a new
+  // passive mode applies the new mode: the passive one cannot cancel
+  // the default, and its non-passive replacement can, while the old
+  // handler stops firing.
+  auto replace_root = dom.create_element("div", std::nullopt);
+  CHECK(replace_root.has_value());
+  page_body.call<void>("appendChild", dom.node_val(*replace_root));
+  int replace_calls = 0;
+  auto prevent_default = [&replace_calls](const std::vector<DomNodeId>&, EventData) {
+    ++replace_calls;
+    return EventOutcome{.prevents_default = true};
+  };
+  CHECK(dom.set_event_listener(*replace_root, "wheel", prevent_default, true).has_value());
+  CHECK(dom.node_val(*replace_root).call<bool>("dispatchEvent", cancelable_wheel()));
+  CHECK(replace_calls == 1);
+  CHECK(dom.set_event_listener(*replace_root, "wheel", prevent_default, false).has_value());
+  CHECK(!dom.node_val(*replace_root).call<bool>("dispatchEvent", cancelable_wheel()));
+  CHECK(replace_calls == 2);
+
   publish(failure_.empty() ? "embind_dom_test: PASS" : failure_);
   return failure_.empty() ? 0 : 1;
 }
