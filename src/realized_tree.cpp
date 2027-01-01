@@ -148,10 +148,6 @@ EnclosingScopeContext enclosing_scope_context(const RealizedNode& realized) {
   return result;
 }
 
-ComponentScope* enclosing_scope(const RealizedNode& realized) {
-  return enclosing_scope_context(realized).scope;
-}
-
 std::vector<ContextEntry> enclosing_context(const RealizedNode& realized) {
   return enclosing_scope_context(realized).inherited_context;
 }
