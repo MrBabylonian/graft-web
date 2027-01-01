@@ -307,10 +307,8 @@ AsyncSnapshot<TaskValueT<std::invoke_result_t<MakeTask>>> use_task(
       try {
         locked_state->snapshot.value = locked_state->task->take_result();
       } catch (const std::exception& error) {
-        locked_state->snapshot.error = error.what();
-        if (locked_state->snapshot.error.has_value() && locked_state->snapshot.error->empty()) {
-          locked_state->snapshot.error = std::string{"unknown error"};
-        }
+        const std::string message = error.what();
+        locked_state->snapshot.error = message.empty() ? std::string{"unknown error"} : message;
       } catch (...) {
         locked_state->snapshot.error = std::string{"unknown error"};
       }

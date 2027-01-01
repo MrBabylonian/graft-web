@@ -45,11 +45,12 @@ class HandMadePromiseSource final : public graft::PromiseSource {
     // Keep the two parked vectors paired: erase the same index from
     // both, so parked_urls() never reports cancelled work.
     const auto iterator = std::find(parked_promises_.begin(), parked_promises_.end(), &promise);
-    if (iterator != parked_promises_.end()) {
-      const std::size_t index = static_cast<std::size_t>(iterator - parked_promises_.begin());
-      parked_promises_.erase(iterator);
-      parked_urls_.erase(parked_urls_.begin() + static_cast<std::ptrdiff_t>(index));
+    if (iterator == parked_promises_.end()) {
+      return;
     }
+    const std::size_t index = static_cast<std::size_t>(iterator - parked_promises_.begin());
+    parked_promises_.erase(iterator);
+    parked_urls_.erase(parked_urls_.begin() + static_cast<std::ptrdiff_t>(index));
     ++untracked_count_;
   }
 
@@ -224,7 +225,7 @@ TEST(AsyncHook, ErrorFromNonFetchExceptionIsCaptured) {
   EXPECT_EQ(mounted.html(), "<main><p>'boom'</p></main>");
 }
 
-// Label: behaviour-change — RED on base: empty `what()` was not covered; discriminating: a
+// Label: behaviour-change — RED on base: `use_task`/`AsyncSnapshot` undeclared (compile failure); discriminating: a
 // `std::runtime_error("")` lands in snapshot.error as "unknown error", not as an empty string.
 TEST(AsyncHook, EmptyExceptionMessageUsesUnknownError) {
   Mounted mounted{suspense(element("i").child(text_node("loading")).build(),
@@ -244,7 +245,7 @@ TEST(AsyncHook, EmptyExceptionMessageUsesUnknownError) {
   EXPECT_EQ(mounted.html(), "<main><p>'unknown error'</p></main>");
 }
 
-// Label: behaviour-change — RED on base: `catch (...)` was not covered; discriminating: a
+// Label: behaviour-change — RED on base: `use_task`/`AsyncSnapshot` undeclared (compile failure); discriminating: a
 // non-`std::exception` throw lands in snapshot.error as "unknown error".
 TEST(AsyncHook, NonStdExceptionUsesUnknownError) {
   Mounted mounted{suspense(element("i").child(text_node("loading")).build(),
@@ -264,7 +265,7 @@ TEST(AsyncHook, NonStdExceptionUsesUnknownError) {
   EXPECT_EQ(mounted.html(), "<main><p>'unknown error'</p></main>");
 }
 
-// Label: behaviour-change — RED on base: direct non-2xx settle was not covered; discriminating:
+// Label: behaviour-change — RED on base: `use_task`/`AsyncSnapshot` undeclared (compile failure); discriminating:
 // resolving with status 404 (not reject_last) shows the FetchError text as snapshot.error.
 TEST(AsyncHook, Non2xxStatusShowsFetchError) {
   HandMadePromiseSource source;
