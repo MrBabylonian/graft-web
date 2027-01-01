@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <string>
+#include <string_view>
 
 #include "graft/builder.hpp"
 
@@ -26,6 +27,53 @@ static_assert(requires {
 static_assert(requires {
   component<BuilderComponentProps>(&builder_component_view, BuilderComponentProps{.number = 1}, 7);
 });
+
+struct BuilderMoveOnlyProps {
+  int number{0};
+  BuilderMoveOnlyProps() = default;
+  BuilderMoveOnlyProps(const BuilderMoveOnlyProps&) = delete;
+  BuilderMoveOnlyProps& operator=(const BuilderMoveOnlyProps&) = delete;
+  BuilderMoveOnlyProps(BuilderMoveOnlyProps&&) = default;
+  BuilderMoveOnlyProps& operator=(BuilderMoveOnlyProps&&) = default;
+};
+
+// A boolean is not a key value, for elements, the key converter or components.
+template <typename KeyValue>
+concept CanNormalizeKey = requires(KeyValue key) { normalize_key(key); };
+
+template <typename KeyValue>
+concept CanKeyElement = requires(KeyValue key) { element("li").key(key); };
+
+template <typename KeyValue>
+concept CanKeyComponent = requires(BuilderComponentProps props, KeyValue key) {
+  component<BuilderComponentProps>(&builder_component_view, props, key);
+};
+
+static_assert(ValidKeyValue<int>);
+static_assert(!ValidKeyValue<bool>);
+static_assert(CanNormalizeKey<int>);
+static_assert(!CanNormalizeKey<bool>);
+static_assert(CanKeyElement<std::string_view>);
+static_assert(!CanKeyElement<bool>);
+static_assert(CanKeyComponent<int>);
+static_assert(!CanKeyComponent<bool>);
+
+// component<> copies its props into every constructed component, so move-only
+// props are rejected by both overloads.
+template <typename Props>
+concept CanBuildComponent = requires(Node (*render_function)(Props)) {
+  component<Props>(render_function, Props{});
+};
+
+template <typename Props>
+concept CanBuildKeyedComponent = requires(Node (*render_function)(Props)) {
+  component<Props>(render_function, Props{}, 7);
+};
+
+static_assert(CanBuildComponent<BuilderComponentProps>);
+static_assert(CanBuildKeyedComponent<BuilderComponentProps>);
+static_assert(!CanBuildComponent<BuilderMoveOnlyProps>);
+static_assert(!CanBuildKeyedComponent<BuilderMoveOnlyProps>);
 
 TEST(Builder, BuildsButtonWithAttributeEventAndTextChild) {
   int invocation_count{0};
