@@ -275,7 +275,10 @@ void graft_worker_message(std::int32_t data_handle) {
   if (!envelope) {
     return;
   }
-  worker_dispatch()(std::move(*envelope));
+  const std::function<void(Envelope)>& dispatch = worker_dispatch();
+  if (dispatch) {
+    dispatch(std::move(*envelope));
+  }
 }
 
 }  // extern "C"

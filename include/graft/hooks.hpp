@@ -271,7 +271,6 @@ struct WorkerHookState {
 // One cached client's fan-out: one listener, one weak entry per hook.
 template <typename Service>
 struct WorkerHookDispatch {
-  std::weak_ptr<WorkerClient<Service>> client;
   std::unordered_map<std::uint64_t, std::weak_ptr<WorkerHookState<Service>>> hooks_by_client_id;
   bool listener_installed{false};
 };
@@ -329,7 +328,6 @@ acquire_worker_client(const std::shared_ptr<WorkerTransport>& transport, WorkerS
   }
   auto client = WorkerClient<Service>::template create<MessageTypes...>(transport, sharing);
   auto dispatch = std::make_shared<WorkerHookDispatch<Service>>();
-  dispatch->client = client;
   cache.emplace(key, WorkerClientCacheEntry<Service>{client, dispatch});
   return {std::move(client), std::move(dispatch)};
 }
