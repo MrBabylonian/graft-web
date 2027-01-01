@@ -547,6 +547,26 @@ TEST(ServiceTest, LastClientDropTerminatesTheWorker) {
   EXPECT_EQ(fake->spawn_records().size(), 2u);
 }
 
+// Label: behaviour-change — RED on base: the spawn sink captures the shared state by reference, so a late fake-worker output after client-state destruction is a heap-use-after-free under ASan; discriminating: the weak sink drops the late output and the fake still records it.
+TEST(ServiceTest, LateWorkerOutputAfterClientStateDestroyedIsDropped) {
+  auto fake = counter_fake();
+  {
+    auto client =
+        graft::WorkerClient<CounterService>::create<Ping, Stop>(fake, graft::WorkerSharing::Shared);
+    auto handle = client->handle();
+    handle.send(Ping{1});
+    ASSERT_EQ(fake->workers().size(), 1u);
+  }
+  // The client, handle, shared state and connection are gone; the fake
+  // worker outlives them and still holds the spawn sink.
+  ASSERT_EQ(fake->spawn_records().size(), 1u);
+  ASSERT_EQ(fake->workers().size(), 1u);
+  ASSERT_EQ(fake->outputs().size(), 1u);
+  fake->workers()[0]->push_output(graft::Envelope{0, "{\"count\":5}", 0, 0});
+  ASSERT_EQ(fake->outputs().size(), 2u);
+  EXPECT_EQ(fake->outputs()[1].envelope.payload, "{\"count\":5}");
+}
+
 // Label: behaviour-change — RED on base: `accept` returns `void`, so `result.has_value()` does not compile; discriminating: a valid decode runs `update`, pushes no output, and returns an engaged `std::expected`.
 TEST(ServiceTest, WorkerHostAcceptDecodesAndRunsUpdate) {
   std::vector<graft::Envelope> pushed;

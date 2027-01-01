@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -16,23 +17,30 @@ void send_over_connection(ClientSharedState& shared, Envelope envelope) {
   connection_it->second->send(std::move(envelope));
 }
 
-std::uint64_t ensure_client_connection(ClientSharedState& shared, std::uint64_t client_id) {
-  auto existing = shared.client_connection.find(client_id);
-  if (existing != shared.client_connection.end()) {
+std::uint64_t ensure_client_connection(const std::shared_ptr<ClientSharedState>& shared,
+                                       std::uint64_t client_id) {
+  auto existing = shared->client_connection.find(client_id);
+  if (existing != shared->client_connection.end()) {
     return existing->second;
   }
-  if (shared.sharing == WorkerSharing::Shared && !shared.connections.empty()) {
-    const std::uint64_t shared_connection_id = shared.connections.begin()->first;
-    shared.client_connection[client_id] = shared_connection_id;
+  if (shared->sharing == WorkerSharing::Shared && !shared->connections.empty()) {
+    const std::uint64_t shared_connection_id = shared->connections.begin()->first;
+    shared->client_connection[client_id] = shared_connection_id;
     return shared_connection_id;
   }
   // A new worker: Dedicated, or the first client of a Shared one.
-  const std::uint64_t connection_id = shared.next_connection_id++;
-  auto connection = shared.transport->spawn(
-      shared.service_type, shared.sharing,
-      [&shared, connection_id](Envelope output) { route_worker_output(shared, std::move(output)); });
-  shared.connections.emplace(connection_id, std::move(connection));
-  shared.client_connection[client_id] = connection_id;
+  const std::uint64_t connection_id = shared->next_connection_id++;
+  std::weak_ptr<ClientSharedState> weak_shared = shared;
+  auto connection = shared->transport->spawn(
+      shared->service_type, shared->sharing,
+      [weak_shared](Envelope output) {
+        const auto live_shared = weak_shared.lock();
+        if (live_shared) {
+          route_worker_output(*live_shared, std::move(output));
+        }
+      });
+  shared->connections.emplace(connection_id, std::move(connection));
+  shared->client_connection[client_id] = connection_id;
   return connection_id;
 }
 

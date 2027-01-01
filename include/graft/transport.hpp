@@ -152,8 +152,11 @@ void send_over_connection(ClientSharedState& shared, Envelope envelope);
 
 // Returns the connection a client sends over, spawning the worker
 // on first need: with Shared, a worker service has one connection;
-// with Dedicated, each client gets its own.
-std::uint64_t ensure_client_connection(ClientSharedState& shared, std::uint64_t client_id);
+// with Dedicated, each client gets its own. The spawn sink holds only
+// a weak reference to the shared state, so a late worker output after
+// the client state is gone is dropped.
+std::uint64_t ensure_client_connection(const std::shared_ptr<ClientSharedState>& shared,
+                                       std::uint64_t client_id);
 
 // Removes one client's connection registration; terminates the
 // worker when nothing uses the connection any more.
@@ -226,7 +229,7 @@ class WorkerClient {
       const std::size_t variant_index = detail::message_variant_index<MessageType, Message>;
       const std::string message_json = MessageType::codec().encode_message(message);
       const std::uint64_t connection_id =
-          detail::ensure_client_connection(*block_->shared, block_->client_id);
+          detail::ensure_client_connection(block_->shared, block_->client_id);
       detail::send_over_connection(
           *block_->shared,
           Envelope{variant_index, message_json, connection_id, block_->client_id});
@@ -268,7 +271,7 @@ class WorkerClient {
   template <MessageCodec MessageType>
   auto dispatcher() {
     const std::uint64_t client_id = shared_->next_client_id++;
-    const std::uint64_t connection_id = detail::ensure_client_connection(*shared_, client_id);
+    const std::uint64_t connection_id = detail::ensure_client_connection(shared_, client_id);
     return [shared = shared_, client_id, connection_id](const MessageType& message) {
       const std::size_t variant_index = detail::message_variant_index<MessageType, Message>;
       const std::string message_json = MessageType::codec().encode_message(message);
