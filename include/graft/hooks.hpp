@@ -4,16 +4,21 @@
 #include <any>
 #include <concepts>
 #include <cstddef>
+#include <exception>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
 #include "graft/dom.hpp"
 #include "graft/element_ref.hpp"
+#include "graft/pending_work.hpp"
 #include "graft/scope.hpp"
 #include "graft/state.hpp"
+#include "graft/task.hpp"
 
 namespace graft {
 
@@ -209,6 +214,113 @@ std::function<std::invoke_result_t<Callback, CallbackInput>(CallbackInput)> use_
   using Stored = std::function<std::invoke_result_t<Callback, CallbackInput>(CallbackInput)>;
   return *use_memo<Stored>([&callback] { return Stored{std::forward<Callback>(callback)}; },
                            std::move(dependencies));
+}
+
+// The current outcome of one use_task slot: the completed value, a
+// captured error message, or neither while the task is pending.
+template <typename T>
+struct AsyncSnapshot {
+  std::optional<T> value;
+  std::optional<std::string> error;
+
+  [[nodiscard]] bool is_pending() const noexcept {
+    return !value.has_value() && !error.has_value();
+  }
+};
+
+// The result type of a Task<T>. The void task form has no `type`, so
+// a factory returning Task<void> fails the use_task constraint.
+template <typename TaskType>
+struct TaskValue {};
+
+template <typename T>
+  requires (!std::is_void_v<T>)
+struct TaskValue<Task<T>> {
+  using type = T;
+};
+
+template <typename TaskType>
+using TaskValueT = typename TaskValue<std::remove_cvref_t<TaskType>>::type;
+
+// Runs a Task<T> through make_task: starts it on the first render or
+// when the dependency list changes, cancels the previous task before
+// restarting, and suspends the render behind a fresh PendingWork
+// until the task completes. The completed value or captured error is
+// returned through the snapshot. Changing dependencies discards the
+// old result; unmounting destroys the task frame.
+template <typename MakeTask>
+  requires std::invocable<MakeTask> &&
+           requires {
+             typename TaskValue<std::remove_cvref_t<std::invoke_result_t<MakeTask>>>::type;
+           }
+AsyncSnapshot<TaskValueT<std::invoke_result_t<MakeTask>>> use_task(
+    MakeTask&& make_task, DependencyList dependencies) {
+  using Result = TaskValueT<std::invoke_result_t<MakeTask>>;
+
+  struct TaskSlotState {
+    DependencyList dependencies;
+    bool started{false};
+    std::optional<Task<Result>> task;
+    std::optional<PendingWork> pending_work;
+    AsyncSnapshot<Result> snapshot;
+    std::size_t generation{0};
+  };
+
+  ComponentScope& scope = ComponentScope::current();
+  const std::size_t hook_index = scope.next_hook_index();
+  std::shared_ptr<TaskSlotState>& state = scope.use_hook<std::shared_ptr<TaskSlotState>>(
+      hook_index, [] { return std::make_shared<TaskSlotState>(); });
+
+  // One suspend-if-incomplete path for both the fresh work started
+  // below and the stored work re-suspended on an unchanged render.
+  // Uses the scope captured for this render, not a fresh lookup.
+  const auto suspend_if_incomplete = [&scope](const PendingWork& work) {
+    if (!work.is_complete()) {
+      scope.suspend(work);
+    }
+  };
+
+  if (!state->started || state->dependencies != dependencies) {
+    if (state->task.has_value()) {
+      state->task->cancel();
+    }
+    ++state->generation;
+    state->snapshot = AsyncSnapshot<Result>{};
+    const PendingWork pending_work;
+    state->pending_work = pending_work;
+    state->dependencies = std::move(dependencies);
+    state->started = true;
+    const std::size_t generation = state->generation;
+    const std::weak_ptr<TaskSlotState> weak_state = state;
+    state->task = make_task();
+    state->task->start([weak_state, generation, pending_work] {
+      const std::shared_ptr<TaskSlotState> locked_state = weak_state.lock();
+      if (!locked_state || locked_state->generation != generation ||
+          !locked_state->task.has_value()) {
+        return;
+      }
+      try {
+        locked_state->snapshot.value = locked_state->task->take_result();
+      } catch (const std::exception& error) {
+        locked_state->snapshot.error = error.what();
+        if (locked_state->snapshot.error.has_value() && locked_state->snapshot.error->empty()) {
+          locked_state->snapshot.error = std::string{"unknown error"};
+        }
+      } catch (...) {
+        locked_state->snapshot.error = std::string{"unknown error"};
+      }
+      pending_work.complete();
+    });
+  }
+
+  // Fresh work after a (re)start, or the stored work on an unchanged
+  // render: suspend only while it is incomplete, then return the
+  // stored snapshot. A synchronously completed task falls through
+  // with complete work and is not suspended.
+  if (state->pending_work.has_value()) {
+    suspend_if_incomplete(*state->pending_work);
+  }
+  return state->snapshot;
 }
 
 // A state that changes by actions: dispatch folds one into the
