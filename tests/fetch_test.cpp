@@ -1,101 +1,66 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <coroutine>
-#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "graft/fetch.hpp"
-
-// Minimal void coroutine task: starts suspended, resumes on demand.
-struct VoidTask {
-  struct Promise {
-    std::suspend_always initial_suspend() const { return {}; }
-    void unhandled_exception() { std::terminate(); }
-    void return_void() {}
-    std::suspend_always final_suspend() noexcept { return {}; }
-    VoidTask get_return_object() {
-      return VoidTask{std::coroutine_handle<Promise>::from_promise(*this)};
-    }
-  };
-
-  using promise_type = Promise;
-
-  std::coroutine_handle<Promise> handle;
-
-  VoidTask(std::coroutine_handle<Promise> handle) : handle(handle) {}
-  VoidTask(VoidTask&& other) noexcept : handle(std::exchange(other.handle, {})) {}
-  VoidTask& operator=(VoidTask&& other) noexcept {
-    if (this != &other) {
-      if (handle) handle.destroy();
-      handle = std::exchange(other.handle, {});
-    }
-    return *this;
-  }
-  ~VoidTask() {
-    if (handle) handle.destroy();
-  }
-
-  void start() { handle.resume(); }
-};
-
-struct ResponseTask {
-  struct Promise {
-    std::suspend_always initial_suspend() const { return {}; }
-    void unhandled_exception() { std::terminate(); }
-    void return_value(graft::FetchResponse value) { response = std::move(value); }
-    std::suspend_always final_suspend() noexcept { return {}; }
-    ResponseTask get_return_object() {
-      return ResponseTask{std::coroutine_handle<Promise>::from_promise(*this)};
-    }
-    graft::FetchResponse response;
-  };
-
-  using promise_type = Promise;
-
-  std::coroutine_handle<Promise> handle;
-
-  ResponseTask(std::coroutine_handle<Promise> handle) : handle(handle) {}
-  ResponseTask(ResponseTask&& other) noexcept : handle(std::exchange(other.handle, {})) {}
-  ~ResponseTask() {
-    if (handle) handle.destroy();
-  }
-
-  void start() { handle.resume(); }
-  graft::FetchResponse result() { return handle.promise().response; }
-};
+#include "graft/task.hpp"
 
 // Resolves fetch promises by hand: records every parked promise so
 // the test settles them when it chooses.
 class HandMadePromiseSource final : public graft::PromiseSource {
  public:
   void track(std::string_view url, graft::FetchPromise& promise) override {
-    parked_urls_.emplace_back(url);
-    parked_promises_.push_back(&promise);
+    parked_.push_back(ParkedPromise{std::string{url}, &promise});
+  }
+
+  void untrack(graft::FetchPromise& promise) override {
+    std::erase_if(parked_, [&promise](const ParkedPromise& parked_entry) {
+      return parked_entry.promise == &promise;
+    });
+    ++untracked_count_;
   }
 
   void resolve_last(const std::string& body, int status = 200) {
-    parked_promises_.back()->settle(graft::FetchResponse{body, status});
-    parked_promises_.pop_back();
+    parked_.back().promise->settle(graft::FetchResponse{body, status});
+    parked_.pop_back();
   }
 
   void reject_last(const std::string& message) {
-    parked_promises_.back()->fail(message);
-    parked_promises_.pop_back();
+    parked_.back().promise->fail(message);
+    parked_.pop_back();
   }
 
-  [[nodiscard]] std::size_t parked_count() const noexcept { return parked_promises_.size(); }
-  [[nodiscard]] const std::vector<std::string>& parked_urls() const noexcept {
-    return parked_urls_;
+  [[nodiscard]] std::size_t parked_count() const noexcept { return parked_.size(); }
+  [[nodiscard]] std::vector<std::string> parked_urls() const {
+    std::vector<std::string> urls;
+    urls.reserve(parked_.size());
+    for (const ParkedPromise& parked_entry : parked_) {
+      urls.push_back(parked_entry.url);
+    }
+    return urls;
   }
-  [[nodiscard]] std::vector<graft::FetchPromise*>& promises() noexcept {
-    return parked_promises_;
+  [[nodiscard]] std::vector<graft::FetchPromise*> promises() const {
+    std::vector<graft::FetchPromise*> parked_promises;
+    parked_promises.reserve(parked_.size());
+    for (const ParkedPromise& parked_entry : parked_) {
+      parked_promises.push_back(parked_entry.promise);
+    }
+    return parked_promises;
   }
+  [[nodiscard]] int untracked_count() const noexcept { return untracked_count_; }
 
  private:
-  std::vector<std::string> parked_urls_;
-  std::vector<graft::FetchPromise*> parked_promises_;
+  struct ParkedPromise {
+    std::string url;
+    graft::FetchPromise* promise;
+  };
+
+  std::vector<ParkedPromise> parked_;
+  int untracked_count_{0};
 };
 
 namespace {
@@ -103,8 +68,8 @@ namespace {
 // The fetch coroutines under test, as named functions so the task
 // types bind cleanly.
 
-VoidTask suspending_fetch(HandMadePromiseSource& source, std::string url, std::string& body_out,
-                          int& status_out, bool& done_out) {
+graft::Task<void> suspending_fetch(std::string url, std::string& body_out, int& status_out,
+                                   bool& done_out) {
   auto response = co_await graft::fetch(std::move(url));
   body_out = response.body;
   status_out = response.status;
@@ -112,8 +77,7 @@ VoidTask suspending_fetch(HandMadePromiseSource& source, std::string url, std::s
   co_return;
 }
 
-VoidTask failing_fetch(HandMadePromiseSource& source, std::string url, std::string& error_out,
-                       bool& done_out) {
+graft::Task<void> failing_fetch(std::string url, std::string& error_out, bool& done_out) {
   try {
     co_await graft::fetch(std::move(url));
   } catch (const graft::FetchError& fetch_error) {
@@ -123,35 +87,26 @@ VoidTask failing_fetch(HandMadePromiseSource& source, std::string url, std::stri
   co_return;
 }
 
-VoidTask hooked_fetch(HandMadePromiseSource& source, std::string url, std::string& body_out,
-                      bool& done_out) {
+graft::Task<void> hooked_fetch(std::string url, std::string& body_out, bool& done_out) {
   auto response = co_await graft::fetch(std::move(url));
   body_out = response.body;
   done_out = true;
   co_return;
 }
 
-ResponseTask status_fetch(HandMadePromiseSource& source) {
+graft::Task<graft::FetchResponse> status_fetch() {
   co_return co_await graft::fetch("/status");
 }
 
-VoidTask cancellable_fetch(HandMadePromiseSource& source, std::string& body_out, bool& cancelled_out,
-                           bool& done_out) {
-  auto response = co_await graft::fetch("/cancelled");
-  body_out = response.body;
-  cancelled_out = !response.body.empty();
-  done_out = true;
+graft::Task<void> fetch_and_record(std::string url, bool& after_await, bool& done_flag) {
+  co_await graft::fetch(std::move(url));
+  after_await = true;
+  done_flag = true;
   co_return;
 }
 
-VoidTask first_fetch(HandMadePromiseSource& source, bool& done_out) {
-  co_await graft::fetch("/first");
-  done_out = true;
-  co_return;
-}
-
-VoidTask second_fetch(HandMadePromiseSource& source, bool& done_out) {
-  co_await graft::fetch("/second");
+graft::Task<void> first_fetch(std::string url, bool& done_out) {
+  co_await graft::fetch(std::move(url));
   done_out = true;
   co_return;
 }
@@ -163,7 +118,7 @@ TEST(FetchTest, SuspendsUntilTheSourceSettles) {
   int status = 0;
   bool done = false;
 
-  auto run = suspending_fetch(source, "/fixture.json", body, status, done);
+  auto run = suspending_fetch("/fixture.json", body, status, done);
   run.start();
 
   // Parked: the frame suspended and handed the promise to the source.
@@ -184,7 +139,7 @@ TEST(FetchTest, RejectionThrowsAtTheAwaitSite) {
   std::string error;
   bool done = false;
 
-  auto run = failing_fetch(source, "/missing", error, done);
+  auto run = failing_fetch("/missing", error, done);
   run.start();
 
   EXPECT_FALSE(done);
@@ -204,7 +159,7 @@ TEST(FetchTest, ContinuationHookReceivesTheFrame) {
 
   std::string body;
   bool done = false;
-  auto run = hooked_fetch(source, "/hooked", body, done);
+  auto run = hooked_fetch("/hooked", body, done);
   run.start();
   source.resolve_last("hooked body", 201);
 
@@ -215,15 +170,47 @@ TEST(FetchTest, ContinuationHookReceivesTheFrame) {
   graft::set_fetch_continuation({});
 }
 
-TEST(FetchTest, ResponseCarriesTheStatus) {
+TEST(FetchTest, Non2xxStatusThrowsAtTheAwaitSite) {
   HandMadePromiseSource source;
   graft::set_fetch_promise_source(source);
 
-  auto run = status_fetch(source);
-  run.start();
+  auto task = status_fetch();
+  task.start();
+  ASSERT_EQ(source.parked_count(), 1u);
+  source.promises()[0]->settle(graft::FetchResponse{"missing", 404});
+  EXPECT_TRUE(task.done());
+  try {
+    task.take_result();
+    FAIL() << "take_result should have rethrown FetchError for status 404";
+  } catch (const graft::FetchError& fetch_error) {
+    EXPECT_NE(fetch_error.message().find("404"), std::string::npos);
+  }
+}
 
-  source.promises()[0]->settle(graft::FetchResponse{"", 404});
-  EXPECT_EQ(run.result().status, 404);
+TEST(FetchTest, Non2xxBoundaryStatusesThrow) {
+  for (const int status : {199, 300}) {
+    HandMadePromiseSource source;
+    graft::set_fetch_promise_source(source);
+    auto task = status_fetch();
+    task.start();
+    source.promises()[0]->settle(graft::FetchResponse{"edge", status});
+    EXPECT_TRUE(task.done());
+    EXPECT_THROW(task.take_result(), graft::FetchError);
+  }
+}
+
+TEST(FetchTest, Status200And299Succeed) {
+  for (const int status : {200, 299}) {
+    HandMadePromiseSource source;
+    graft::set_fetch_promise_source(source);
+    auto task = status_fetch();
+    task.start();
+    source.promises()[0]->settle(graft::FetchResponse{"edge", status});
+    EXPECT_TRUE(task.done());
+    const graft::FetchResponse response = task.take_result();
+    EXPECT_EQ(response.status, status);
+    EXPECT_EQ(response.body, "edge");
+  }
 }
 
 TEST(FetchTest, MultipleFetchesParkIndependently) {
@@ -232,8 +219,8 @@ TEST(FetchTest, MultipleFetchesParkIndependently) {
   bool first_done = false;
   bool second_done = false;
 
-  auto first = first_fetch(source, first_done);
-  auto second = second_fetch(source, second_done);
+  auto first = first_fetch("/first", first_done);
+  auto second = first_fetch("/second", second_done);
   first.start();
   second.start();
 
@@ -248,25 +235,24 @@ TEST(FetchTest, MultipleFetchesParkIndependently) {
   EXPECT_TRUE(first_done);
 }
 
-TEST(FetchTest, CancelDestroysTheParkedFrameAndIgnoresLateSettle) {
+TEST(FetchTest, CancelDestroysParkedFrameWithoutDeliveringResult) {
   HandMadePromiseSource source;
   graft::set_fetch_promise_source(source);
-  std::string body;
-  bool done = false;
-
-  bool cancelled = false;
-  auto run = cancellable_fetch(source, body, cancelled, done);
-  run.start();
+  bool after_await = false;
+  bool done_flag = false;
+  int completions = 0;
+  auto task = fetch_and_record("/cancelled", after_await, done_flag);
+  task.start([&completions] { ++completions; });
   ASSERT_EQ(source.parked_count(), 1u);
-
-  // The use_effect cancellation path: cancel the parked fetch, then
-  // the host settles late. The cancelled frame runs past the co_await
-  // and reports cancellation; the late settle is a no-op.
-  source.promises()[0]->cancel();
-  source.promises()[0]->settle(graft::FetchResponse{"late", 200});
-  EXPECT_TRUE(done);
-  EXPECT_FALSE(cancelled);  // the late settle delivered nothing
-  EXPECT_EQ(body, "");
+  task.cancel();
+  // The frame was destroyed, not resumed: no code past the co_await
+  // ran, no completion callback fired, and the source unregistered
+  // the promise so a late settle cannot deliver anything.
+  EXPECT_FALSE(after_await);
+  EXPECT_FALSE(done_flag);
+  EXPECT_EQ(completions, 0);
+  EXPECT_EQ(source.parked_count(), 0u);
+  EXPECT_EQ(source.untracked_count(), 1);
 }
 
 }  // namespace

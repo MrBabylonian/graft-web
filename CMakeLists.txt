@@ -80,6 +80,10 @@ function(graft_add_transpiled_browser_module module_name component_source main_s
     DEPENDS graft-transpile "${component_source}"
     COMMENT "Transpiling ${component_source}")
   graft_add_browser_module(${module_name} "${generated_source}" "${main_source}")
+  # The generated copy is compiled from the build directory, so sibling
+  # headers next to the original component source need their own path.
+  get_filename_component(component_dir "${component_source}" DIRECTORY)
+  target_include_directories(${module_name} PRIVATE "${component_dir}")
 endfunction()
 
 if(GRAFT_ENABLE_EMBIND)
@@ -87,7 +91,7 @@ if(GRAFT_ENABLE_EMBIND)
     message(WARNING "GRAFT_ENABLE_EMBIND is set but the target is not Emscripten; "
                     "the Embind Dom implementation is not built")
   else()
-    add_library(graft_embind_dom src/embind_dom.cpp)
+    add_library(graft_embind_dom src/embind_dom.cpp src/fetch_browser.cpp)
     target_link_libraries(graft_embind_dom PUBLIC graft)
     # Embind's val/emval runtime lives in this system library.
     target_link_options(graft_embind_dom PUBLIC "SHELL:-lembind")
@@ -130,6 +134,12 @@ if(GRAFT_ENABLE_EMBIND)
     graft_add_browser_module(router_example
       "${CMAKE_CURRENT_SOURCE_DIR}/examples/router/components.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/examples/router/main.cpp")
+
+    # The fetch example: an effect starts a fetch task and cancels it
+    # when the request changes.
+    graft_add_transpiled_browser_module(fetch_example
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/fetch/components.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/fetch/main.cpp")
   endif()
 endif()
 
@@ -153,6 +163,7 @@ if(GRAFT_BUILD_TESTS)
     tests/runtime_test.cpp
     tests/server_renderer_test.cpp
     tests/suspense_test.cpp
+    tests/task_test.cpp
     tests/transpiler_test.cpp)
   target_link_libraries(graft_tests PRIVATE graft_transpile_core GTest::gtest_main)
   add_test(NAME graft_tests COMMAND graft_tests)
