@@ -27,6 +27,34 @@ Node app_tree(std::string label) {
   return element("div").attribute("class", "app").child(text_node(label)).build();
 }
 
+struct MountedCounterProps {
+  int start{0};
+  std::string label;
+};
+
+Node mounted_counter_view(MountedCounterProps props) {
+  const State<int> count = use_state<int>(props.start);
+  return element("div")
+      .child(element("button")
+                 .event("click", [count] { count.set(count.get() + 1); })
+                 .child(text_node(props.label))
+                 .build())
+      .child(text_node(std::to_string(count.get())))
+      .build();
+}
+
+Node mounted_counters(std::string first_label, std::string second_label, int first_start,
+                      int second_start) {
+  return element("div")
+      .child(component<MountedCounterProps>(
+          &mounted_counter_view,
+          MountedCounterProps{.start = first_start, .label = std::move(first_label)}))
+      .child(component<MountedCounterProps>(
+          &mounted_counter_view,
+          MountedCounterProps{.start = second_start, .label = std::move(second_label)}))
+      .build();
+}
+
 // A host that already holds markup from before the app mounted.
 DomNodeId host_with_loading_markup(FakeDom& dom) {
   const DomNodeId host = *dom.create_element("main", std::nullopt);
@@ -59,6 +87,37 @@ TEST(MountedApp, UpdateReconcilesTheMountedApp) {
   ASSERT_TRUE(app->update(app_tree("two")).has_value());
   EXPECT_EQ(dom.describe(host), "<main><div>'two'</div></main>");
   EXPECT_EQ(dom.find_node(host)->child_ids.front(), app_root);
+}
+
+TEST(MountedApp, SiblingComponentCountersKeepStateAcrossPropUpdates) {
+  FakeDom dom;
+  const DomNodeId host = *dom.create_element("main", std::nullopt);
+  auto app = MountedApp::mount(dom, mounted_counters("first", "second", 0, 10), host);
+  ASSERT_TRUE(app.has_value());
+  EXPECT_EQ(dom.describe(host),
+            "<main><div><div><button>'first'</button>'0'</div>"
+            "<div><button>'second'</button>'10'</div></div></main>");
+
+  const DomNodeId container = dom.find_node(host)->child_ids.front();
+  const DomNodeId first_counter = dom.find_node(container)->child_ids.front();
+  const DomNodeId first_button = dom.find_node(first_counter)->child_ids.front();
+  dom.fire_browser_event(first_button, "click");
+  EXPECT_EQ(dom.describe(host),
+            "<main><div><div><button>'first'</button>'1'</div>"
+            "<div><button>'second'</button>'10'</div></div></main>");
+
+  ASSERT_TRUE(app->update(mounted_counters("renamed", "other", 99, 88)).has_value());
+  EXPECT_EQ(dom.describe(host),
+            "<main><div><div><button>'renamed'</button>'1'</div>"
+            "<div><button>'other'</button>'10'</div></div></main>");
+
+  const DomNodeId second_counter = dom.find_node(container)->child_ids.back();
+  const DomNodeId second_button = dom.find_node(second_counter)->child_ids.front();
+  dom.fire_browser_event(second_button, "click");
+  EXPECT_EQ(dom.describe(host),
+            "<main><div><div><button>'renamed'</button>'1'</div>"
+            "<div><button>'other'</button>'11'</div></div></main>");
+  EXPECT_TRUE(dom.rejected_calls().empty());
 }
 
 TEST(MountedApp, DestroyRemovesTheAppFromItsHost) {
