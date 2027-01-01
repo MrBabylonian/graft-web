@@ -51,7 +51,7 @@
     markup nodes as well as values components publish with
     `provide_context`. The nearest provider wins, and the reconciler,
     server renderer and hydration agree. A changed value reaches
-    descendants on their next render.
+    descendants on their next reconciliation.
 13. **Tables.** An HTML parser adds `<tbody>` around rows written straight
     inside `<table>`, so hydrating such a server render fails. Write the
     `<tbody>` yourself.

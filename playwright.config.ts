@@ -3,7 +3,7 @@ import { defineConfig } from '@playwright/test';
 const serve_repo_root = (port: number) => ({
   command: `python3 -m http.server ${port} --bind 127.0.0.1`,
   port,
-  reuseExistingServer: true,
+  reuseExistingServer: false,
 });
 
 export default defineConfig({

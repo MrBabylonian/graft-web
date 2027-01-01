@@ -50,10 +50,10 @@ Node async_app() {
              if (snapshot.is_pending()) {
                return text_node("pending");
              }
-             if (snapshot.error.has_value()) {
+             if (snapshot.error) {
                return element("p")
                    .attribute("id", "async-error")
-                   .child(text_node(snapshot.error.value()))
+                   .child(text_node(*snapshot.error))
                    .build();
              }
              return element("p")
