@@ -646,6 +646,26 @@ TEST(EventDispatch, OneNonPassiveHandlerMakesListenerNonPassive) {
   EXPECT_EQ(mounted.dom.listener_is_passive(root, "wheel"), std::optional<bool>{false});
 }
 
+TEST(EventDispatch, TwoPassiveHandlersOnSameElementAttachPassiveListener) {
+  Mounted mounted{element("div")
+                      .event("wheel", [](Event&) {}, true)
+                      .event("wheel", [](Event&) {}, true)
+                      .build()};
+  ASSERT_TRUE(mounted.mount_result.has_value());
+  const DomNodeId root = mounted.dom.find_node(mounted.parent)->child_ids.front();
+  EXPECT_EQ(mounted.dom.listener_is_passive(root, "wheel"), std::optional<bool>{true});
+}
+
+TEST(EventDispatch, PassiveAndNonPassiveHandlersOnSameElementAttachNonPassiveListener) {
+  Mounted mounted{element("div")
+                      .event("wheel", [](Event&) {}, true)
+                      .event("wheel", [](Event&) {})
+                      .build()};
+  ASSERT_TRUE(mounted.mount_result.has_value());
+  const DomNodeId root = mounted.dom.find_node(mounted.parent)->child_ids.front();
+  EXPECT_EQ(mounted.dom.listener_is_passive(root, "wheel"), std::optional<bool>{false});
+}
+
 TEST(EventDispatch, UpdatingToNonPassiveReattachesListener) {
   int calls{0};
   auto tree = [&calls](bool child_passive) {
