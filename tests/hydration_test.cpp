@@ -310,6 +310,7 @@ TEST(Hydration, ProvideValueReachesHydratedDescendants) {
                         return text_node(seen.value_or("none"));
                       })})});
   };
+  EXPECT_EQ(render_to_string(tree()), "inner");
   ServerPage page{tree()};
   seen.reset();
   ASSERT_TRUE(page.reconciler.hydrate(tree(), page.host).has_value());
