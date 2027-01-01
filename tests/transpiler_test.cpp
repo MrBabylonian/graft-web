@@ -1282,3 +1282,56 @@ TEST(Transpiler, RejectsUnknownPortalArgumentAfterLineComment) {
   ASSERT_FALSE(result.has_value());
   EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnsupportedAttribute);
 }
+
+TEST(Transpiler, RejectsBareSecondPortalArgument) {
+  const Transpiler transpiler;
+  const auto result =
+      transpiler.transpile("@markup{@portal (target = host, other) { <p>x</p> }}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnexpectedToken);
+  EXPECT_NE(result.error().message().find("named argument"), std::string::npos);
+}
+
+TEST(Transpiler, RejectsQuotedSecondSuspenseArgument) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{@suspense (fallback = spinner(), \"k\") { <p>x</p> }}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnexpectedToken);
+  EXPECT_NE(result.error().message().find("named argument"), std::string::npos);
+}
+
+TEST(Transpiler, EmitsPortalWithStringArgumentContainingComma) {
+  const Transpiler transpiler;
+  const auto result =
+      transpiler.transpile("@markup{@portal (target = lookup(\"a,b\")) { <p /> }}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::portal(graft::element(\"p\").build(), lookup(\"a,b\"))");
+}
+
+TEST(Transpiler, EmitsPortalWithNestedTemplateArgument) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{@portal (target = std::map<int, std::pair<int, int>>{}) { <p /> }}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::portal(graft::element(\"p\").build(), "
+            "std::map<int, std::pair<int, int>>{})");
+}
+
+TEST(Transpiler, EmitsPortalWithCommentContainingComma) {
+  const Transpiler transpiler;
+  const auto result =
+      transpiler.transpile("@markup{@portal (target = /* , */ host) { <p /> }}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(), "graft::portal(graft::element(\"p\").build(), host)");
+}
+
+TEST(Transpiler, EmitsPortalWithSubscriptArgumentContainingComma) {
+  const Transpiler transpiler;
+  const auto result =
+      transpiler.transpile("@markup{@portal (target = table[1, 2]) { <p /> }}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(), "graft::portal(graft::element(\"p\").build(), table[1, 2])");
+}
