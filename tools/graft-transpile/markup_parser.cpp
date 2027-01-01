@@ -502,6 +502,17 @@ std::expected<std::string, TranspileError> MarkupParser::parse_directive(
     }
     std::vector<std::string> else_children;
     skip_whitespace();
+    // Only whitespace may separate an @if body from its @else; a comment
+    // starts a text run and must not strand the @else as raw output.
+    const std::size_t after_comments = skip_whitespace_and_comments(markup_, cursor_);
+    if (after_comments > cursor_ && after_comments < markup_.size() &&
+        markup_[after_comments] == '@') {
+      if (const auto separated_else = match_directive(markup_, after_comments);
+          separated_else.has_value() && separated_else->name == "else") {
+        return make_error(TranspileErrorKind::UnexpectedToken, after_comments,
+                          "unexpected @else");
+      }
+    }
     if (cursor_ < markup_.size() && markup_[cursor_] == '@') {
       if (const auto else_match = match_directive(markup_, cursor_);
           else_match.has_value() && else_match->name == "else") {

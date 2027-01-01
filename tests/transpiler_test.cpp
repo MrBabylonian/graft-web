@@ -1335,3 +1335,21 @@ TEST(Transpiler, EmitsPortalWithSubscriptArgumentContainingComma) {
   ASSERT_TRUE(result.has_value()) << result.error().message();
   EXPECT_EQ(result.value(), "graft::portal(graft::element(\"p\").build(), table[1, 2])");
 }
+
+TEST(Transpiler, RejectsBlockCommentBeforeElseDirective) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{<div>@if (ready) { <p>a</p> } /* note */ @else { <p>b</p> }</div>}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnexpectedToken);
+  EXPECT_NE(result.error().message().find("unexpected @else"), std::string::npos);
+}
+
+TEST(Transpiler, RejectsLineCommentBeforeElseDirective) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{<div>@if (ready) { <p>a</p> } // note\n@else { <p>b</p> }</div>}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnexpectedToken);
+  EXPECT_NE(result.error().message().find("unexpected @else"), std::string::npos);
+}
