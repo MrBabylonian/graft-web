@@ -23,8 +23,9 @@ namespace {
 std::optional<PendingWork> lazy_pending_work;
 
 Node lazy_content() {
-  // prepare_directives_example() runs before mount, so the work exists.
-  if (!lazy_pending_work->is_complete()) {
+  // prepare_directives_example() runs before mount; without it there is
+  // no pending work to wait on, so render the ready content.
+  if (lazy_pending_work.has_value() && !lazy_pending_work->is_complete()) {
     return suspend(*lazy_pending_work);
   }
   return @markup{<p id="lazy-content">Ready</p>};
