@@ -277,10 +277,17 @@ TEST(WorkerHook, OutputSchedulesRerender) {
       *parent);
   ASSERT_TRUE(root.has_value());
   EXPECT_EQ(render_count, 1);
+  // The fake worker echoes every send through the installed listener, so
+  // handle.send queues a baseline rerender. Flush it and reset the counter
+  // before pushing the Pong, so the assertion measures only the Pong.
   handle.send(Ping{1});
-  fake_transport->workers()[0]->push_output(graft::Envelope{1, "{\"count\":2}", 0, 0});
   queued.run_pending();
-  EXPECT_EQ(render_count, 2);
+  ASSERT_EQ(fake_transport->workers().size(), 1u);
+  render_count = 0;
+  fake_transport->workers()[0]->push_output(graft::Envelope{1, "{\"count\":2}", 0, 0});
+  EXPECT_EQ(render_count, 0);
+  queued.run_pending();
+  EXPECT_EQ(render_count, 1);
 }
 
 // Label: behaviour-change — RED on base: `use_worker` undeclared (compile failure); discriminating: after scope/handle destruction the next mount spawns a fresh worker (2 spawns total).
