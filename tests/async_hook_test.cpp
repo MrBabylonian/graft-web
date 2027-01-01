@@ -225,7 +225,7 @@ TEST(AsyncHook, ErrorFromNonFetchExceptionIsCaptured) {
   EXPECT_EQ(mounted.html(), "<main><p>'boom'</p></main>");
 }
 
-// Label: behaviour-change — RED on base: empty `what()` was not covered; discriminating: a
+// Label: behaviour-change — RED on base: `use_task`/`AsyncSnapshot` undeclared (compile failure); discriminating: a
 // `std::runtime_error("")` lands in snapshot.error as "unknown error", not as an empty string.
 TEST(AsyncHook, EmptyExceptionMessageUsesUnknownError) {
   Mounted mounted{suspense(element("i").child(text_node("loading")).build(),
@@ -245,7 +245,7 @@ TEST(AsyncHook, EmptyExceptionMessageUsesUnknownError) {
   EXPECT_EQ(mounted.html(), "<main><p>'unknown error'</p></main>");
 }
 
-// Label: behaviour-change — RED on base: `catch (...)` was not covered; discriminating: a
+// Label: behaviour-change — RED on base: `use_task`/`AsyncSnapshot` undeclared (compile failure); discriminating: a
 // non-`std::exception` throw lands in snapshot.error as "unknown error".
 TEST(AsyncHook, NonStdExceptionUsesUnknownError) {
   Mounted mounted{suspense(element("i").child(text_node("loading")).build(),
@@ -265,7 +265,7 @@ TEST(AsyncHook, NonStdExceptionUsesUnknownError) {
   EXPECT_EQ(mounted.html(), "<main><p>'unknown error'</p></main>");
 }
 
-// Label: behaviour-change — RED on base: direct non-2xx settle was not covered; discriminating:
+// Label: behaviour-change — RED on base: `use_task`/`AsyncSnapshot` undeclared (compile failure); discriminating:
 // resolving with status 404 (not reject_last) shows the FetchError text as snapshot.error.
 TEST(AsyncHook, Non2xxStatusShowsFetchError) {
   HandMadePromiseSource source;
