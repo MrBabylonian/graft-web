@@ -1250,3 +1250,35 @@ TEST(Transpiler, EmitsSuspenseDirectiveWithCommentAndLiteralFallback) {
             "graft::suspense(banner(\"http://x\"), std::vector<graft::Node>{"
             "graft::element(\"p\").build()})");
 }
+
+TEST(Transpiler, RejectsDuplicatePortalArgumentAfterBlockComment) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{@portal (target = host, /* note, */ target = other) { <p>x</p> }}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::DuplicateAttribute);
+}
+
+TEST(Transpiler, RejectsDuplicatePortalArgumentAfterLineComment) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{@portal (target = host, // note,\n target = other) { <p>x</p> }}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::DuplicateAttribute);
+}
+
+TEST(Transpiler, RejectsUnknownPortalArgumentAfterBlockComment) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{@portal (target = host, /* note, */ before = other) { <p>x</p> }}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnsupportedAttribute);
+}
+
+TEST(Transpiler, RejectsUnknownPortalArgumentAfterLineComment) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{@portal (target = host, // note,\n before = other) { <p>x</p> }}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnsupportedAttribute);
+}

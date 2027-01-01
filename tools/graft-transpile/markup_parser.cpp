@@ -130,29 +130,46 @@ bool is_argument_name(std::string_view name) {
                      [](char character) { return is_directive_character(character); });
 }
 
+std::size_t skip_whitespace_from(std::string_view text, std::size_t position) {
+  while (position < text.size() && is_whitespace(text[position])) {
+    ++position;
+  }
+  return position;
+}
+
+// Skips whitespace and // or /* */ comments from position.
+std::size_t skip_whitespace_and_comments(std::string_view text, std::size_t position) {
+  while (position < text.size()) {
+    if (is_whitespace(text[position])) {
+      ++position;
+    } else if (text[position] == '/' && position + 1 < text.size() && text[position + 1] == '/') {
+      while (position < text.size() && text[position] != '\n') {
+        ++position;
+      }
+    } else if (text[position] == '/' && position + 1 < text.size() && text[position + 1] == '*') {
+      const std::size_t closing = text.find("*/", position + 2);
+      if (closing == std::string_view::npos) {
+        return text.size();
+      }
+      position = closing + 2;
+    } else {
+      break;
+    }
+  }
+  return position;
+}
+
 // True when header from position begins an identifier followed by '='.
 bool is_named_argument_start(std::string_view header, std::size_t position) {
-  std::size_t index = position;
-  while (index < header.size() && is_whitespace(header[index])) {
-    ++index;
-  }
+  std::size_t index = skip_whitespace_and_comments(header, position);
   if (index >= header.size() || !is_name_start(header[index])) {
     return false;
   }
   while (index < header.size() && is_directive_character(header[index])) {
     ++index;
   }
-  while (index < header.size() && is_whitespace(header[index])) {
-    ++index;
-  }
+  index = skip_whitespace_and_comments(header, index);
   return index < header.size() && header[index] == '=';
-}
-
-std::size_t skip_whitespace_from(std::string_view text, std::size_t position) {
-  while (position < text.size() && is_whitespace(text[position])) {
-    ++position;
-  }
-  return position;
 }
 
 // Splits the header of a named-argument directive at top-level commas
@@ -211,7 +228,8 @@ std::vector<HeaderSegment> split_header_arguments(std::string_view header) {
     } else if (current == '}') {
       --brace_depth;
     } else if (current == ',' && paren_depth == 0 && bracket_depth == 0 && brace_depth == 0) {
-      const std::size_t next_position = skip_whitespace_from(header, index + 1);
+      const std::size_t next_position =
+          skip_whitespace_and_comments(header, index + 1);
       const bool is_comma_separator = next_position == header.size() ||
                                       header[next_position] == ',' ||
                                       is_named_argument_start(header, next_position);
