@@ -11,7 +11,8 @@ namespace detail {
 
 void send_over_connection(ClientSharedState& shared, Envelope envelope) {
   auto connection_it = shared.connections.find(envelope.connection_id);
-  if (connection_it == shared.connections.end() || !connection_it->second) {
+  if (connection_it == shared.connections.end() || !connection_it->second ||
+      !connection_it->second->send) {
     return;
   }
   connection_it->second->send(std::move(envelope));

@@ -1,6 +1,9 @@
 #include <gtest/gtest.h>
 
+#include <functional>
+#include <memory>
 #include <string>
+#include <typeindex>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -169,6 +172,18 @@ std::shared_ptr<graft::FakeWorkerTransport> counter_fake() {
       });
   return fake;
 }
+
+// A transport whose spawned connection has no send callback installed.
+class SendlessConnectionTransport : public graft::WorkerTransport {
+ public:
+  std::unique_ptr<graft::WorkerConnection> spawn(
+      std::type_index, graft::WorkerSharing, std::function<void(graft::Envelope)>) override {
+    ++spawn_count;
+    return std::make_unique<graft::WorkerConnection>();
+  }
+
+  int spawn_count{0};
+};
 
 // A counter worker service whose pushes carry its routing, so the fake
 // transport can deliver outputs back to the right client.
@@ -565,6 +580,16 @@ TEST(ServiceTest, LateWorkerOutputAfterClientStateDestroyedIsDropped) {
   fake->workers()[0]->push_output(graft::Envelope{0, "{\"count\":5}", 0, 0});
   ASSERT_EQ(fake->outputs().size(), 2u);
   EXPECT_EQ(fake->outputs()[1].envelope.payload, "{\"count\":5}");
+}
+
+// Label: behaviour-change — RED on base: a non-null connection whose send callback is unset throws std::bad_function_call; discriminating: send returns without effect.
+TEST(ServiceTest, SendOverConnectionWithoutSendCallbackIsNoOp) {
+  auto transport = std::make_shared<SendlessConnectionTransport>();
+  auto client = graft::WorkerClient<CounterService>::create<Ping, Stop>(
+      transport, graft::WorkerSharing::Shared);
+  auto handle = client->handle();
+  EXPECT_NO_THROW(handle.send(Ping{1}));
+  EXPECT_EQ(transport->spawn_count, 1);
 }
 
 // Label: behaviour-change — RED on base: `accept` returns `void`, so `result.has_value()` does not compile; discriminating: a valid decode runs `update`, pushes no output, and returns an engaged `std::expected`.
