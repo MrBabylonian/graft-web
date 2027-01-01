@@ -2,18 +2,17 @@
 
 #include <concepts>
 #include <cstddef>
-#include <type_traits>
 #include <cstdint>
 #include <expected>
 #include <functional>
 #include <memory>
 #include <string>
+#include <tuple>
 #include <type_traits>
 #include <typeindex>
 #include <unordered_map>
 #include <utility>
 #include <variant>
-#include <vector>
 
 #include "graft/worker_service.hpp"
 #include "graft/error.hpp"
@@ -29,7 +28,8 @@ enum class WorkerSharing { Shared, Dedicated };
 // worker consumes them and pushes outputs back through the sink
 // installed by the transport.
 struct WorkerConnection {
-  std::function<void(Envelope output)> on_output;
+  virtual ~WorkerConnection() = default;
+  std::function<void(Envelope envelope)> send;
 };
 
 // Where worker connections come from. The browser implementation
@@ -108,15 +108,13 @@ std::expected<std::variant<MessageTypes...>, DecodeError> decode_alternative_at(
   if constexpr (sizeof...(MessageTypes) == 0) {
     return std::unexpected{DecodeError{payload}};  // unreachable: index bounded above
   } else {
-    if constexpr (Index == 0) {
-      using FirstType = std::tuple_element_t<0, std::tuple<MessageTypes...>>;
-      if (variant_index == 0) {
-        auto message = FirstType::codec().decode_message(payload);
-        if (!message.has_value()) {
-          return std::unexpected(message.error());
-        }
-        return std::variant<MessageTypes...>{message.value()};
+    using Alternative = std::tuple_element_t<Index, std::tuple<MessageTypes...>>;
+    if (variant_index == Index) {
+      auto message = Alternative::codec().decode_message(payload);
+      if (!message.has_value()) {
+        return std::unexpected(message.error());
       }
+      return std::variant<MessageTypes...>{message.value()};
     }
     if constexpr (Index + 1 < sizeof...(MessageTypes)) {
       return decode_alternative_at<Index + 1, MessageTypes...>(variant_index, payload);
@@ -145,7 +143,6 @@ struct ClientSharedState {
   std::unordered_map<std::uint64_t, std::unique_ptr<WorkerConnection>> connections;
   std::uint64_t next_client_id{1};
   std::uint64_t next_connection_id{1};
-  std::size_t handle_count{0};
   std::function<void(std::uint64_t client_id, Envelope output)> on_output;
   std::unordered_map<std::uint64_t, std::uint64_t> client_connection;  // client -> connection
 };
@@ -161,6 +158,21 @@ std::uint64_t ensure_client_connection(ClientSharedState& shared, std::uint64_t 
 // Removes one client's connection registration; terminates the
 // worker when nothing uses the connection any more.
 void release_client_connection(ClientSharedState& shared, std::uint64_t client_id);
+
+// Shared ownership block for Handle copies: its destructor is the
+// only disconnect path, so only the last copy's expiry releases the
+// client's connection.
+struct HandleOwnership {
+  HandleOwnership(std::shared_ptr<ClientSharedState> shared, std::uint64_t client_id)
+      : shared(std::move(shared)), client_id(client_id) {}
+  ~HandleOwnership() {
+    if (shared && client_id != 0) {
+      release_client_connection(*shared, client_id);
+    }
+  }
+  std::shared_ptr<ClientSharedState> shared;
+  std::uint64_t client_id{0};
+};
 
 // Routes a raw worker envelope to its client (connection id 0
 // broadcasts to every live client). The fake transport and the
@@ -194,35 +206,43 @@ class WorkerClient {
   // one terminates the worker.
   class Handle {
    public:
+    Handle() = default;  // empty: client_id() == 0, send is a no-op
     Handle(const Handle&) = default;
     Handle& operator=(const Handle&) = default;
-    ~Handle() { disconnect(); }
+    Handle(Handle&&) = default;
+    Handle& operator=(Handle&&) = default;
+    // ~Handle() is defaulted: the shared_ptr member expires the block,
+    // and only the last copy's expiry disconnects.
 
     // Sends one message to the worker, encoded through its codec.
     // Messages from every handle arrive in send order.
     template <MessageCodec MessageType>
     void send(MessageType message) const {
+      if (!block_ || block_->client_id == 0) {
+        return;
+      }
       static_assert(detail::message_variant_index<MessageType, Message> < kMessageCount,
                     "message type must be an alternative of the worker service's Message variant");
       const std::size_t variant_index = detail::message_variant_index<MessageType, Message>;
       const std::string message_json = MessageType::codec().encode_message(message);
-      detail::send_over_connection(*shared_,
-                                   Envelope{variant_index, message_json, connection_id(), client_id_});
+      const std::uint64_t connection_id =
+          detail::ensure_client_connection(*block_->shared, block_->client_id);
+      detail::send_over_connection(
+          *block_->shared,
+          Envelope{variant_index, message_json, connection_id, block_->client_id});
     }
 
-    [[nodiscard]] std::uint64_t client_id() const noexcept { return client_id_; }
+    [[nodiscard]] std::uint64_t client_id() const noexcept {
+      return block_ ? block_->client_id : 0;
+    }
 
    private:
     friend class WorkerClient;
 
-    Handle(std::shared_ptr<detail::ClientSharedState> shared, std::uint64_t client_id)
-        : shared_(std::move(shared)), client_id_(client_id) {}
+    explicit Handle(std::shared_ptr<detail::HandleOwnership> block)
+        : block_(std::move(block)) {}
 
-    void disconnect();
-    std::uint64_t connection_id() const;
-
-    std::shared_ptr<detail::ClientSharedState> shared_;
-    std::uint64_t client_id_{0};
+    std::shared_ptr<detail::HandleOwnership> block_;
   };
 
   Handle handle();
@@ -248,7 +268,6 @@ class WorkerClient {
   template <MessageCodec MessageType>
   auto dispatcher() {
     const std::uint64_t client_id = shared_->next_client_id++;
-    shared_->handle_count++;
     const std::uint64_t connection_id = detail::ensure_client_connection(*shared_, client_id);
     return [shared = shared_, client_id, connection_id](const MessageType& message) {
       const std::size_t variant_index = detail::message_variant_index<MessageType, Message>;
@@ -279,27 +298,8 @@ class WorkerClient {
 
 template <typename Service>
 auto WorkerClient<Service>::handle() -> Handle {
-  const std::uint64_t client_id = shared_->next_client_id++;
-  shared_->handle_count++;
-  return Handle{shared_, client_id};
-}
-
-template <typename Service>
-void WorkerClient<Service>::Handle::disconnect() {
-  if (client_id_ == 0 || !shared_) {
-    return;
-  }
-  const std::uint64_t client_id = client_id_;
-  client_id_ = 0;
-  if (shared_->handle_count > 0) {
-    shared_->handle_count--;
-  }
-  detail::release_client_connection(*shared_, client_id);
-}
-
-template <typename Service>
-auto WorkerClient<Service>::Handle::connection_id() const -> std::uint64_t {
-  return detail::ensure_client_connection(*shared_, client_id_);
+  auto block = std::make_shared<detail::HandleOwnership>(shared_, shared_->next_client_id++);
+  return Handle{std::move(block)};
 }
 
 }  // namespace graft
