@@ -25,6 +25,11 @@ inline Node text_node(std::string_view text_content) {
   return Node{TextNode{std::string{text_content}}};
 }
 
+// A transparent group of sibling nodes.
+inline Node fragment(std::vector<Node> children) {
+  return Node{FragmentNode{.children = std::move(children)}};
+}
+
 class ElementBuilder {
  public:
   ElementBuilder(std::string tag_name,
