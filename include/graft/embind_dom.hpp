@@ -72,8 +72,11 @@ class BrowserDom final : public Dom {
   void notify_location_changed() override;
 
   std::expected<void, DomError> set_event_listener(DomNodeId node_id, std::string_view event_name,
-                                                   DomEventListener listener) override;
+                                                   DomEventListener listener,
+                                                   bool passive = false) override;
 
+  std::expected<void, DomError> remove_event_listener(DomNodeId node_id,
+                                                      std::string_view event_name) override;
 
   // The <body> element, for mounting the render root.
   emscripten::val body() const;
@@ -102,16 +105,23 @@ class BrowserDom final : public Dom {
   std::expected<emscripten::val, DomError> node(DomNodeId id) const;
   DomNodeId register_node(emscripten::val node) const;
 
+  // Detaches the live JS handler for one event type from target,
+  // when one is attached.
+  static void detach_listener(const emscripten::val& target, const std::string& event_name,
+                              const emscripten::val& handler);
+
   mutable std::vector<emscripten::val> registry_;
 
   // Live capture listeners per node, keyed by event name. Tracks the
-  // JS handler and the slot it was parked under so a replacement can
-  // detach the previous handler and reuse its slot.
+  // JS handler, the parked slot id, and the passive flag applied at
+  // attach so a replacement can detach the previous handler and reuse
+  // its existing slot.
   struct AttachedListener {
     emscripten::val handler;
     // Negative until the first attach allocates one; a map entry is
     // created value-initialised, and zero is a real slot.
     std::int32_t slot{-1};
+    bool passive{false};
   };
   std::map<DomNodeId, std::map<std::string, AttachedListener>> attached_listeners_;
 
