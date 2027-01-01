@@ -646,6 +646,19 @@ int main() {
   CHECK(!guard_data.selected_index.has_value());
   CHECK(guard_data.files.empty());
 
+  val fractional_length_event = val::global("Event").new_(std::string{"ping"});
+  val fractional_length_files = val::object();
+  fractional_length_files.set("length", 2.5);
+  val first_fractional_file = val::object();
+  first_fractional_file.set("name", std::string{"first.txt"});
+  val second_fractional_file = val::object();
+  second_fractional_file.set("name", std::string{"second.txt"});
+  fractional_length_files.set("0", first_fractional_file);
+  fractional_length_files.set("1", second_fractional_file);
+  guard_target_node.set("files", fractional_length_files);
+  CHECK(guard_target_node.call<bool>("dispatchEvent", fractional_length_event));
+  CHECK(guard_data.files.empty());
+
   val negative_index_event = val::global("Event").new_(std::string{"ping"});
   guard_target_node.set("selectedIndex", -1);
   val empty_files = val::object();
