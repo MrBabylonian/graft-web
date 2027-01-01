@@ -1,10 +1,9 @@
 import { test, expect } from '@playwright/test';
+import { example_url, wait_for_wasm_done } from './helpers';
 
 test('passive listeners: wheel default cancels only for the non-passive handler', async ({ page }) => {
-  await page.goto('http://127.0.0.1:8124/e2e/passive_listeners.html');
-  await page.waitForFunction(() => (globalThis as any).__wasmDone === true, null, {
-    timeout: 15000,
-  });
+  await page.goto(example_url('passive_listeners'));
+  await wait_for_wasm_done(page);
 
   const passiveDefaultKept = await page.evaluate(() => {
     const zone = document.getElementById('passive-zone')!;

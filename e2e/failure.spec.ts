@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { example_url, wait_for_wasm_done } from './helpers';
 
 const failures = [
   { button: '#handler', message: 'the handler failed' },
@@ -7,12 +8,10 @@ const failures = [
 
 for (const { button, message } of failures) {
   test(`a failure where ${message} reaches the custom callback`, async ({ page }) => {
-    await page.goto('http://127.0.0.1:8124/e2e/failure.html');
-    await page.waitForFunction(() => (globalThis as any).__wasmDone === true, null, {
-      timeout: 15000,
-    });
+    await page.goto(example_url('failure'));
+    await wait_for_wasm_done(page);
 
-    await page.click(button);
+    await page.locator(button).click();
 
     await page.waitForFunction(() => (globalThis as any)._failure !== undefined, null, {
       timeout: 5000,
@@ -32,12 +31,10 @@ for (const { button, message } of scriptErrors) {
   }) => {
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
-    await page.goto('http://127.0.0.1:8124/e2e/failure.html');
-    await page.waitForFunction(() => (globalThis as any).__wasmDone === true, null, {
-      timeout: 15000,
-    });
+    await page.goto(example_url('failure'));
+    await wait_for_wasm_done(page);
 
-    await page.click(button);
+    await page.locator(button).click();
 
     await expect.poll(() => errors.join('\n'), { timeout: 5000 }).toContain(message);
   });

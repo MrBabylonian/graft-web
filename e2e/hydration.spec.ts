@@ -1,13 +1,12 @@
 import { test, expect } from '@playwright/test';
+import { example_url, wait_for_wasm_done } from './helpers';
 
 const page_url = (scenario: string) =>
-  `http://127.0.0.1:8124/e2e/hydration.html?scenario=${scenario}`;
+  `${example_url('hydration')}?scenario=${scenario}`;
 
 test('hydration adopts the parsed markup and wires handlers to it', async ({ page }) => {
   await page.goto(page_url('match'));
-  await page.waitForFunction(() => (globalThis as any).__wasmDone === true, null, {
-    timeout: 15000,
-  });
+  await wait_for_wasm_done(page);
 
   const outcome = await page.evaluate(() => (globalThis as any).__hydration);
   expect(outcome.status).toBe('hydrated');
@@ -39,9 +38,7 @@ test('hydration adopts the parsed markup and wires handlers to it', async ({ pag
 
 test('a markup mismatch fails hydration and the app mounts fresh', async ({ page }) => {
   await page.goto(page_url('mismatch'));
-  await page.waitForFunction(() => (globalThis as any).__wasmDone === true, null, {
-    timeout: 15000,
-  });
+  await wait_for_wasm_done(page);
 
   const outcome = await page.evaluate(() => (globalThis as any).__hydration);
   expect(outcome.status).toBe('fell-back');

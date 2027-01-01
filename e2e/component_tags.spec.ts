@@ -1,10 +1,9 @@
 import { test, expect } from '@playwright/test';
+import { example_url, wait_for_wasm_done } from './helpers';
 
 test('component tags keep independent state in the browser', async ({ page }) => {
-  await page.goto('http://127.0.0.1:8124/e2e/component_tags.html');
-  await page.waitForFunction(() => (globalThis as any).__wasmDone === true, null, {
-    timeout: 15000,
-  });
+  await page.goto(example_url('component_tags'));
+  await wait_for_wasm_done(page);
 
   const first = page.locator('main .component-tags .counter').nth(0);
   const second = page.locator('main .component-tags .counter').nth(1);

@@ -1,10 +1,9 @@
 import { test, expect } from '@playwright/test';
+import { example_url, wait_for_wasm_done } from './helpers';
 
 test('directives example renders every approved markup construct', async ({ page }) => {
-  await page.goto('http://127.0.0.1:8124/e2e/directives.html');
-  await page.waitForFunction(() => (globalThis as any).__wasmDone === true, null, {
-    timeout: 15000,
-  });
+  await page.goto(example_url('directives'));
+  await wait_for_wasm_done(page);
 
   await expect(page.locator('#branch')).toHaveText('off');
   await page.locator('#toggle').click();

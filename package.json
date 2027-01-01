@@ -2,20 +2,10 @@
   "name": "graft-web",
   "version": "1.0.0",
   "description": "A C++ component framework: function components, hooks, declarative markup via the `graft-transpile` transpiler, and a reconciling virtual DOM over an abstract `Dom` interface.",
-  "main": "index.js",
-  "directories": {
-    "doc": "docs",
-    "test": "tests"
-  },
-  "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
-  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/MrBabylonian/graft-web.git"
   },
-  "keywords": [],
-  "type": "commonjs",
   "bugs": {
     "url": "https://github.com/MrBabylonian/graft-web/issues"
   },

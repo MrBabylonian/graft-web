@@ -1,13 +1,12 @@
 import { test, expect } from '@playwright/test';
+import { example_url, wait_for_wasm_done } from './helpers';
 
 const page_url = (scenario: string) =>
-  `http://127.0.0.1:8124/e2e/suspense.html?scenario=${scenario}`;
+  `${example_url('suspense')}?scenario=${scenario}`;
 
 const open = async (page: import('@playwright/test').Page, scenario: string) => {
   await page.goto(page_url(scenario));
-  await page.waitForFunction(() => (globalThis as any).__wasmDone === true, null, {
-    timeout: 15000,
-  });
+  await wait_for_wasm_done(page);
 };
 
 const root_order = (page: import('@playwright/test').Page) =>
