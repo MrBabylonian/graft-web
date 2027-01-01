@@ -151,8 +151,6 @@ struct EnclosingScopeContext {
   std::vector<ContextEntry> inherited_context;
 };
 
-// The scope of the component the position is mounted inside, or null.
-[[nodiscard]] ComponentScope* enclosing_scope(const RealizedNode& realized);
 [[nodiscard]] EnclosingScopeContext enclosing_scope_context(const RealizedNode& realized);
 
 // Context entries from the context node ancestors between this

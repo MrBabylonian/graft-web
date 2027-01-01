@@ -647,6 +647,19 @@ int main() {
   CHECK(!guard_data.selected_index.has_value());
   CHECK(guard_data.files.empty());
 
+  val fractional_length_event = val::global("Event").new_(std::string{"ping"});
+  val fractional_length_files = val::object();
+  fractional_length_files.set("length", 2.5);
+  val first_fractional_file = val::object();
+  first_fractional_file.set("name", std::string{"first.txt"});
+  val second_fractional_file = val::object();
+  second_fractional_file.set("name", std::string{"second.txt"});
+  fractional_length_files.set("0", first_fractional_file);
+  fractional_length_files.set("1", second_fractional_file);
+  guard_target_node.set("files", fractional_length_files);
+  CHECK(guard_target_node.call<bool>("dispatchEvent", fractional_length_event));
+  CHECK(guard_data.files.empty());
+
   val negative_index_event = val::global("Event").new_(std::string{"ping"});
   guard_target_node.set("selectedIndex", -1);
   val empty_files = val::object();
@@ -693,6 +706,24 @@ int main() {
   dom.remove_location_listener(remover_id);
   dom.remove_location_listener(location_listener);
   companion_dom.reset();
+
+  std::int32_t self_first_calls = 0;
+  std::int32_t self_second_calls = 0;
+  auto self_destroying_dom = std::make_unique<BrowserDom>();
+  self_destroying_dom->add_location_listener([&] {
+    ++self_first_calls;
+    self_destroying_dom.reset();
+  });
+  self_destroying_dom->add_location_listener([&] { ++self_second_calls; });
+  std::int32_t survivor_changes = 0;
+  auto survivor_dom = std::make_unique<BrowserDom>();
+  survivor_dom->add_location_listener([&] { ++survivor_changes; });
+  val self_destruct_event = val::global("Event").new_(std::string{"popstate"});
+  val::global("window").call<bool>("dispatchEvent", self_destruct_event);
+  CHECK(self_first_calls == 1);
+  CHECK(self_second_calls == 0);
+  CHECK(survivor_changes == 1);
+  survivor_dom.reset();
 
   // value and checked reach the live control, not only its markup.
   auto field = dom.create_element("input", std::nullopt);

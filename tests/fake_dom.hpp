@@ -336,6 +336,12 @@ class FakeDom final : public Dom {
     next_history_error_ = std::move(error);
   }
 
+  // Makes the next current_url call fail with the given error,
+  // leaving the history unchanged.
+  void fail_next_current_url(DomError error) {
+    next_current_url_error_ = std::move(error);
+  }
+
   std::expected<void, DomError> push_history(std::string_view url) override {
     if (std::optional<DomError> error = take_history_error(); error.has_value()) {
       return std::unexpected{std::move(*error)};
@@ -373,6 +379,9 @@ class FakeDom final : public Dom {
   }
 
   std::expected<std::string, DomError> current_url() const override {
+    if (std::optional<DomError> error = take_current_url_error(); error.has_value()) {
+      return std::unexpected{std::move(*error)};
+    }
     if (history_stack_.empty()) {
       return std::unexpected{
           DomError{DomErrorKind::HistoryOperationFailed, "no history entries"}};
@@ -385,13 +394,21 @@ class FakeDom final : public Dom {
   }
 
  private:
-  std::optional<DomError> take_history_error() {
-    if (!next_history_error_.has_value()) {
+  static std::optional<DomError> take_pending_error(std::optional<DomError>& pending_error) {
+    if (!pending_error.has_value()) {
       return std::nullopt;
     }
-    std::optional<DomError> error = std::move(next_history_error_);
-    next_history_error_.reset();
+    std::optional<DomError> error = std::move(pending_error);
+    pending_error.reset();
     return error;
+  }
+
+  std::optional<DomError> take_history_error() {
+    return take_pending_error(next_history_error_);
+  }
+
+  std::optional<DomError> take_current_url_error() const {
+    return take_pending_error(next_current_url_error_);
   }
 
   void deliver(DomNodeId root_id, const std::vector<DomNodeId>& stamped_lineage,
@@ -429,6 +446,7 @@ class FakeDom final : public Dom {
   std::map<DomNodeId, FakeNode> nodes_;
   LocationListenerRegistry location_listeners_;
   std::optional<DomError> next_history_error_;
+  mutable std::optional<DomError> next_current_url_error_;
   mutable std::set<DomNodeId> stamped_nodes_;
   mutable std::vector<std::string> rejected_calls_;
   std::vector<DomNodeId> placements_;
