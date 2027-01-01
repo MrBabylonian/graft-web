@@ -12,10 +12,10 @@
 #include "graft/transport.hpp"
 #include "graft/worker_service.hpp"
 
-// The shared Fibonacci worker service: FibRequest asks for fib(n), and
-// FibResult carries the computed value back to every client.
+// The shared Fibonacci worker service: FibRequest asks for fib(value),
+// and FibResult carries the computed value back to every client.
 
-namespace fib_service_detail {
+namespace FibServiceDetail {
 
 // Decodes the canonical {"<key>":N} payload for one integer field. The
 // slice between the key marker and the closing brace must be a complete
@@ -46,22 +46,22 @@ inline std::string encode_integer_field(std::string_view key, int value) {
   return "{\"" + std::string(key) + "\":" + std::to_string(value) + "}";
 }
 
-}  // namespace fib_service_detail
+}  // namespace FibServiceDetail
 
 struct FibRequest {
-  int n{0};
+  int value{0};
 
   struct Codec {
     static std::string encode_message(const FibRequest& message) {
-      return fib_service_detail::encode_integer_field("n", message.n);
+      return FibServiceDetail::encode_integer_field("n", message.value);
     }
 
     static std::expected<FibRequest, graft::DecodeError> decode_message(const std::string& json) {
-      auto value = fib_service_detail::decode_integer_field(json, "n");
-      if (!value) {
-        return std::unexpected{value.error()};
+      auto decoded = FibServiceDetail::decode_integer_field(json, "n");
+      if (!decoded) {
+        return std::unexpected{decoded.error()};
       }
-      return FibRequest{*value};
+      return FibRequest{*decoded};
     }
   };
 
@@ -76,15 +76,15 @@ struct FibResult {
 
   struct Codec {
     static std::string encode_message(const FibResult& message) {
-      return fib_service_detail::encode_integer_field("value", message.value);
+      return FibServiceDetail::encode_integer_field("value", message.value);
     }
 
     static std::expected<FibResult, graft::DecodeError> decode_message(const std::string& json) {
-      auto value = fib_service_detail::decode_integer_field(json, "value");
-      if (!value) {
-        return std::unexpected{value.error()};
+      auto decoded = FibServiceDetail::decode_integer_field(json, "value");
+      if (!decoded) {
+        return std::unexpected{decoded.error()};
       }
-      return FibResult{*value};
+      return FibResult{*decoded};
     }
   };
 
@@ -103,13 +103,14 @@ class FibonacciService {
         [this](const auto& alternative) {
           using MessageType = std::decay_t<decltype(alternative)>;
           if constexpr (std::is_same_v<MessageType, FibRequest>) {
+            const int result = fib(alternative.value);
+            // Without an installed sink the computed result is dropped.
             if (!push_output_) {
               return;
             }
-            const int value = fib(alternative.n);
             push_output_(graft::Envelope{
                 graft::detail::message_variant_index<FibResult, Message>,
-                FibResult::codec().encode_message(FibResult{value}), 0, 0});
+                FibResult::codec().encode_message(FibResult{result}), 0, 0});
           } else if constexpr (std::is_same_v<MessageType, FibResult>) {
             // Results from the worker need no reply.
           }
@@ -126,14 +127,14 @@ class FibonacciService {
  private:
   // Naive recursion: fib(44) = 701408733 blocks the worker thread long
   // enough for the page to show heartbeats while the result is pending.
-  static int fib(int n) {
-    if (n == 0) {
+  static int fib(int index) {
+    if (index == 0) {
       return 0;
     }
-    if (n == 1) {
+    if (index == 1) {
       return 1;
     }
-    return fib(n - 1) + fib(n - 2);
+    return fib(index - 1) + fib(index - 2);
   }
 
   std::function<void(graft::Envelope)> push_output_;

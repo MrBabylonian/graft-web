@@ -1,6 +1,9 @@
 #include <gtest/gtest.h>
 
+#include <functional>
+#include <memory>
 #include <string>
+#include <typeindex>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -119,6 +122,10 @@ class CounterService {
         message);
   }
 
+  void set_output_sink(std::function<void(graft::Envelope)> sink) {
+    push_output_ = std::move(sink);
+  }
+
   static void register_worker_module() {}
 
   [[nodiscard]] int count() const noexcept { return count_; }
@@ -169,6 +176,18 @@ std::shared_ptr<graft::FakeWorkerTransport> counter_fake() {
       });
   return fake;
 }
+
+// A transport whose spawned connection has no send callback installed.
+class SendlessConnectionTransport : public graft::WorkerTransport {
+ public:
+  std::unique_ptr<graft::WorkerConnection> spawn(
+      std::type_index, graft::WorkerSharing, std::function<void(graft::Envelope)>) override {
+    ++spawn_count;
+    return std::make_unique<graft::WorkerConnection>();
+  }
+
+  int spawn_count{0};
+};
 
 // A counter worker service whose pushes carry its routing, so the fake
 // transport can deliver outputs back to the right client.
@@ -547,7 +566,37 @@ TEST(ServiceTest, LastClientDropTerminatesTheWorker) {
   EXPECT_EQ(fake->spawn_records().size(), 2u);
 }
 
-// Label: behaviour-change — RED on base: `accept` returns `void`, so `result.has_value()` does not compile; discriminating: a valid decode runs `update`, pushes no output, and returns an engaged `std::expected`.
+// Label: behaviour-change — RED on base: the spawn sink captures the shared state by reference, so a late fake-worker output after client-state destruction is a heap-use-after-free under ASan; discriminating: the weak sink drops the late output and the fake still records it.
+TEST(ServiceTest, LateWorkerOutputAfterClientStateDestroyedIsDropped) {
+  auto fake = counter_fake();
+  {
+    auto client =
+        graft::WorkerClient<CounterService>::create<Ping, Stop>(fake, graft::WorkerSharing::Shared);
+    auto handle = client->handle();
+    handle.send(Ping{1});
+    ASSERT_EQ(fake->workers().size(), 1u);
+  }
+  // The client, handle, shared state and connection are gone; the fake
+  // worker outlives them and still holds the spawn sink.
+  ASSERT_EQ(fake->spawn_records().size(), 1u);
+  ASSERT_EQ(fake->workers().size(), 1u);
+  ASSERT_EQ(fake->outputs().size(), 1u);
+  fake->workers()[0]->push_output(graft::Envelope{0, "{\"count\":5}", 0, 0});
+  ASSERT_EQ(fake->outputs().size(), 2u);
+  EXPECT_EQ(fake->outputs()[1].envelope.payload, "{\"count\":5}");
+}
+
+// Label: behaviour-change — RED on base: a non-null connection whose send callback is unset throws std::bad_function_call; discriminating: send returns without effect.
+TEST(ServiceTest, SendOverConnectionWithoutSendCallbackIsNoOp) {
+  auto transport = std::make_shared<SendlessConnectionTransport>();
+  auto client = graft::WorkerClient<CounterService>::create<Ping, Stop>(
+      transport, graft::WorkerSharing::Shared);
+  auto handle = client->handle();
+  EXPECT_NO_THROW(handle.send(Ping{1}));
+  EXPECT_EQ(transport->spawn_count, 1);
+}
+
+// Label: behaviour-change — RED on base: `accept` returns `void`, so `result.has_value()` does not compile; discriminating: a valid decode runs `update`, which pushes its `pong` through the injected sink, and returns an engaged `std::expected`.
 TEST(ServiceTest, WorkerHostAcceptDecodesAndRunsUpdate) {
   std::vector<graft::Envelope> pushed;
   graft::WorkerHost<CounterService> host(
@@ -555,7 +604,9 @@ TEST(ServiceTest, WorkerHostAcceptDecodesAndRunsUpdate) {
       [&pushed](graft::Envelope output) { pushed.push_back(std::move(output)); });
   const auto result = host.accept(graft::Envelope{0, "{\"sequence\":3}", 1, 1});
   EXPECT_TRUE(result.has_value());
-  EXPECT_TRUE(pushed.empty());
+  ASSERT_EQ(pushed.size(), 1u);
+  EXPECT_EQ(pushed[0].variant_index, 0u);
+  EXPECT_EQ(pushed[0].payload, "{\"count\":3}");
 }
 
 // Label: behaviour-change — RED on base: `void` return does not compile and the old code echoes the undecodable payload as output; discriminating: no `push_output`, one `report_recoverable`, `std::unexpected` with the payload.
