@@ -646,6 +646,26 @@ TEST(EventDispatch, OneNonPassiveHandlerMakesListenerNonPassive) {
   EXPECT_EQ(mounted.dom.listener_is_passive(root, "wheel"), std::optional<bool>{false});
 }
 
+TEST(EventDispatch, TwoPassiveHandlersOnSameElementAttachPassiveListener) {
+  Mounted mounted{element("div")
+                      .event("wheel", [](Event&) {}, true)
+                      .event("wheel", [](Event&) {}, true)
+                      .build()};
+  ASSERT_TRUE(mounted.mount_result.has_value());
+  const DomNodeId root = mounted.dom.find_node(mounted.parent)->child_ids.front();
+  EXPECT_EQ(mounted.dom.listener_is_passive(root, "wheel"), std::optional<bool>{true});
+}
+
+TEST(EventDispatch, PassiveAndNonPassiveHandlersOnSameElementAttachNonPassiveListener) {
+  Mounted mounted{element("div")
+                      .event("wheel", [](Event&) {}, true)
+                      .event("wheel", [](Event&) {})
+                      .build()};
+  ASSERT_TRUE(mounted.mount_result.has_value());
+  const DomNodeId root = mounted.dom.find_node(mounted.parent)->child_ids.front();
+  EXPECT_EQ(mounted.dom.listener_is_passive(root, "wheel"), std::optional<bool>{false});
+}
+
 TEST(EventDispatch, UpdatingToNonPassiveReattachesListener) {
   int calls{0};
   auto tree = [&calls](bool child_passive) {
@@ -658,12 +678,44 @@ TEST(EventDispatch, UpdatingToNonPassiveReattachesListener) {
   ASSERT_TRUE(mounted.mount_result.has_value());
   const DomNodeId root = mounted.dom.find_node(mounted.parent)->child_ids.front();
   ASSERT_EQ(mounted.dom.listener_is_passive(root, "wheel"), std::optional<bool>{true});
+  ASSERT_EQ(mounted.dom.set_event_listener_call_count(), 1u);
 
   ASSERT_TRUE(mounted.reconciler.update(tree(false)).has_value());
   EXPECT_EQ(mounted.dom.listener_is_passive(root, "wheel"), std::optional<bool>{false});
+  EXPECT_EQ(mounted.dom.set_event_listener_call_count(), 2u);
 
   mounted.dom.fire_browser_event(mounted.dom.find_node(root)->child_ids.front(), "wheel");
   EXPECT_EQ(calls, 1);
+}
+
+TEST(EventDispatch, UpdatingWithUnchangedPassiveFlagDoesNotReattachListener) {
+  int first_calls{0};
+  int second_calls{0};
+  auto tree = [&first_calls, &second_calls](bool use_second_handler) {
+    return element("div")
+        .event("wheel",
+               [&first_calls, &second_calls, use_second_handler](Event&) {
+                 if (use_second_handler) {
+                   ++second_calls;
+                 } else {
+                   ++first_calls;
+                 }
+               },
+               true)
+        .build();
+  };
+  Mounted mounted{tree(false)};
+  ASSERT_TRUE(mounted.mount_result.has_value());
+  const DomNodeId root = mounted.dom.find_node(mounted.parent)->child_ids.front();
+  ASSERT_EQ(mounted.dom.listener_is_passive(root, "wheel"), std::optional<bool>{true});
+  ASSERT_EQ(mounted.dom.set_event_listener_call_count(), 1u);
+
+  ASSERT_TRUE(mounted.reconciler.update(tree(true)).has_value());
+  EXPECT_EQ(mounted.dom.set_event_listener_call_count(), 1u);
+
+  mounted.dom.fire_browser_event(root, "wheel");
+  EXPECT_EQ(first_calls, 0);
+  EXPECT_EQ(second_calls, 1);
 }
 
 TEST(EventDispatch, RemovingLastHandlerDetachesListener) {

@@ -213,6 +213,12 @@ class FakeDom final : public Dom {
   [[nodiscard]] int prevented_defaults() const { return prevented_defaults_; }
   [[nodiscard]] int stopped_propagations() const { return stopped_propagations_; }
 
+  // How many times set_event_listener was called, so tests can prove
+  // an update with an unchanged passive mode does not reattach.
+  [[nodiscard]] std::size_t set_event_listener_call_count() const {
+    return set_event_listener_call_count_;
+  }
+
   // The calls the dom refused, as "kind: message" text. A correct
   // runtime never issues one, even on its failure paths; the browser
   // dom throws where this one only records.
@@ -234,6 +240,7 @@ class FakeDom final : public Dom {
   std::expected<void, DomError> set_event_listener(DomNodeId node_id, std::string_view event_name,
                                                     DomEventListener listener,
                                                     bool passive = false) override {
+    ++set_event_listener_call_count_;
     const auto iterator = nodes_.find(node_id);
     if (iterator == nodes_.end()) {
       return reject(DomErrorKind::NodeNotFound, "node not found");
@@ -446,6 +453,7 @@ class FakeDom final : public Dom {
   std::uint64_t next_node_id_{1};
   int prevented_defaults_{0};
   int stopped_propagations_{0};
+  std::size_t set_event_listener_call_count_{0};
 };
 
 }  // namespace graft::test
