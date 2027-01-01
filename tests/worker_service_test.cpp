@@ -122,6 +122,10 @@ class CounterService {
         message);
   }
 
+  void set_output_sink(std::function<void(graft::Envelope)> sink) {
+    push_output_ = std::move(sink);
+  }
+
   static void register_worker_module() {}
 
   [[nodiscard]] int count() const noexcept { return count_; }
@@ -592,7 +596,7 @@ TEST(ServiceTest, SendOverConnectionWithoutSendCallbackIsNoOp) {
   EXPECT_EQ(transport->spawn_count, 1);
 }
 
-// Label: behaviour-change — RED on base: `accept` returns `void`, so `result.has_value()` does not compile; discriminating: a valid decode runs `update`, pushes no output, and returns an engaged `std::expected`.
+// Label: behaviour-change — RED on base: `accept` returns `void`, so `result.has_value()` does not compile; discriminating: a valid decode runs `update`, which pushes its `pong` through the injected sink, and returns an engaged `std::expected`.
 TEST(ServiceTest, WorkerHostAcceptDecodesAndRunsUpdate) {
   std::vector<graft::Envelope> pushed;
   graft::WorkerHost<CounterService> host(
@@ -600,7 +604,9 @@ TEST(ServiceTest, WorkerHostAcceptDecodesAndRunsUpdate) {
       [&pushed](graft::Envelope output) { pushed.push_back(std::move(output)); });
   const auto result = host.accept(graft::Envelope{0, "{\"sequence\":3}", 1, 1});
   EXPECT_TRUE(result.has_value());
-  EXPECT_TRUE(pushed.empty());
+  ASSERT_EQ(pushed.size(), 1u);
+  EXPECT_EQ(pushed[0].variant_index, 0u);
+  EXPECT_EQ(pushed[0].payload, "{\"count\":3}");
 }
 
 // Label: behaviour-change — RED on base: `void` return does not compile and the old code echoes the undecodable payload as output; discriminating: no `push_output`, one `report_recoverable`, `std::unexpected` with the payload.
