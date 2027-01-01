@@ -45,11 +45,12 @@ class HandMadePromiseSource final : public graft::PromiseSource {
     // Keep the two parked vectors paired: erase the same index from
     // both, so parked_urls() never reports cancelled work.
     const auto iterator = std::find(parked_promises_.begin(), parked_promises_.end(), &promise);
-    if (iterator != parked_promises_.end()) {
-      const std::size_t index = static_cast<std::size_t>(iterator - parked_promises_.begin());
-      parked_promises_.erase(iterator);
-      parked_urls_.erase(parked_urls_.begin() + static_cast<std::ptrdiff_t>(index));
+    if (iterator == parked_promises_.end()) {
+      return;
     }
+    const std::size_t index = static_cast<std::size_t>(iterator - parked_promises_.begin());
+    parked_promises_.erase(iterator);
+    parked_urls_.erase(parked_urls_.begin() + static_cast<std::ptrdiff_t>(index));
     ++untracked_count_;
   }
 
