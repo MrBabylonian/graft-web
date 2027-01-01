@@ -130,24 +130,6 @@ bool is_argument_name(std::string_view name) {
                      [](char character) { return is_directive_character(character); });
 }
 
-// True when header from position begins an identifier followed by '='.
-bool is_named_argument_start(std::string_view header, std::size_t position) {
-  std::size_t index = position;
-  while (index < header.size() && is_whitespace(header[index])) {
-    ++index;
-  }
-  if (index >= header.size() || !is_name_start(header[index])) {
-    return false;
-  }
-  while (index < header.size() && is_directive_character(header[index])) {
-    ++index;
-  }
-  while (index < header.size() && is_whitespace(header[index])) {
-    ++index;
-  }
-  return index < header.size() && header[index] == '=';
-}
-
 std::size_t skip_whitespace_from(std::string_view text, std::size_t position) {
   while (position < text.size() && is_whitespace(text[position])) {
     ++position;
@@ -155,11 +137,122 @@ std::size_t skip_whitespace_from(std::string_view text, std::size_t position) {
   return position;
 }
 
-// Splits the header of a named-argument directive at top-level commas
-// that introduce another `name =` argument or separate an empty segment
-// (trailing or repeated comma). Nested (), [], {}, quoted literals and
-// comments are opaque, so template commas such as std::pair<int, int>{}
-// stay inside the value.
+// Skips whitespace and // or /* */ comments from position.
+std::size_t skip_whitespace_and_comments(std::string_view text, std::size_t position) {
+  while (position < text.size()) {
+    if (is_whitespace(text[position])) {
+      ++position;
+    } else if (text[position] == '/' && position + 1 < text.size() && text[position + 1] == '/') {
+      while (position < text.size() && text[position] != '\n') {
+        ++position;
+      }
+    } else if (text[position] == '/' && position + 1 < text.size() && text[position + 1] == '*') {
+      const std::size_t closing = text.find("*/", position + 2);
+      if (closing == std::string_view::npos) {
+        return text.size();
+      }
+      position = closing + 2;
+    } else {
+      break;
+    }
+  }
+  return position;
+}
+
+// True when the `<` at open_index has a matching `>` before the end of
+// header, tracking nested template angles and skipping literals, comments
+// and nested grouping.
+bool has_matching_angle_close(std::string_view header, std::size_t open_index) {
+  int angle_depth = 1;
+  int paren_depth = 0;
+  int bracket_depth = 0;
+  int brace_depth = 0;
+  std::size_t index = open_index + 1;
+  while (index < header.size()) {
+    const char current = header[index];
+    if (current == '"' || (current == '\'' && !is_digit_separator(header, index))) {
+      const char quote = current;
+      ++index;
+      while (index < header.size() && header[index] != quote) {
+        if (header[index] == '\\' && index + 1 < header.size()) {
+          index += 2;
+        } else {
+          ++index;
+        }
+      }
+      if (index < header.size()) {
+        ++index;
+      }
+      continue;
+    }
+    if (current == '/' && index + 1 < header.size() && header[index + 1] == '/') {
+      while (index < header.size() && header[index] != '\n') {
+        ++index;
+      }
+      continue;
+    }
+    if (current == '/' && index + 1 < header.size() && header[index + 1] == '*') {
+      const std::size_t closing = header.find("*/", index + 2);
+      if (closing == std::string_view::npos) {
+        return false;
+      }
+      index = closing + 2;
+      continue;
+    }
+    if (current == '(') {
+      ++paren_depth;
+    } else if (current == ')') {
+      if (paren_depth > 0) {
+        --paren_depth;
+      }
+    } else if (current == '[') {
+      ++bracket_depth;
+    } else if (current == ']') {
+      if (bracket_depth > 0) {
+        --bracket_depth;
+      }
+    } else if (current == '{') {
+      ++brace_depth;
+    } else if (current == '}') {
+      if (brace_depth > 0) {
+        --brace_depth;
+      }
+    } else if (paren_depth == 0 && bracket_depth == 0 && brace_depth == 0) {
+      if (current == '<') {
+        ++angle_depth;
+      } else if (current == '>') {
+        --angle_depth;
+        if (angle_depth == 0) {
+          return true;
+        }
+      }
+    }
+    ++index;
+  }
+  return false;
+}
+
+// True when the `<` at position follows a name and starts a template
+// argument list rather than a comparison.
+bool is_template_argument_list_start(std::string_view header, std::size_t position) {
+  if (position == 0 || header[position] != '<') {
+    return false;
+  }
+  const char previous = header[position - 1];
+  if (!is_name_character(previous) && previous != '>' && previous != ':') {
+    return false;
+  }
+  if (position + 1 < header.size() && header[position + 1] == '=') {
+    return false;
+  }
+  return has_matching_angle_close(header, position);
+}
+
+// Splits the header of a named-argument directive at every top-level
+// comma; each segment must be a `name =` argument (or empty, for a
+// trailing or repeated comma, which is rejected). Nested (), [], {},
+// template <>, quoted literals and comments are opaque, so commas such
+// as std::pair<int, int>{} stay inside the value.
 std::vector<HeaderSegment> split_header_arguments(std::string_view header) {
   std::vector<HeaderSegment> segments;
   if (header.empty()) {
@@ -168,6 +261,7 @@ std::vector<HeaderSegment> split_header_arguments(std::string_view header) {
   int paren_depth = 0;
   int bracket_depth = 0;
   int brace_depth = 0;
+  int angle_depth = 0;
   std::size_t segment_start = 0;
   std::size_t index = 0;
   while (index < header.size()) {
@@ -210,15 +304,18 @@ std::vector<HeaderSegment> split_header_arguments(std::string_view header) {
       ++brace_depth;
     } else if (current == '}') {
       --brace_depth;
-    } else if (current == ',' && paren_depth == 0 && bracket_depth == 0 && brace_depth == 0) {
-      const std::size_t next_position = skip_whitespace_from(header, index + 1);
-      const bool is_comma_separator = next_position == header.size() ||
-                                      header[next_position] == ',' ||
-                                      is_named_argument_start(header, next_position);
-      if (is_comma_separator) {
-        segments.push_back(trim_header_segment(header, segment_start, index));
-        segment_start = index + 1;
-      }
+    } else if (current == '<' && paren_depth == 0 && bracket_depth == 0 && brace_depth == 0 &&
+               is_template_argument_list_start(header, index)) {
+      ++angle_depth;
+    } else if (current == '>' && paren_depth == 0 && bracket_depth == 0 && brace_depth == 0 &&
+               angle_depth > 0) {
+      --angle_depth;
+    } else if (current == ',' && paren_depth == 0 && bracket_depth == 0 && brace_depth == 0 &&
+               angle_depth == 0) {
+      segments.push_back(trim_header_segment(header, segment_start, index));
+      segment_start = skip_whitespace_and_comments(header, index + 1);
+      index = segment_start;
+      continue;
     }
     ++index;
   }
@@ -405,6 +502,17 @@ std::expected<std::string, TranspileError> MarkupParser::parse_directive(
     }
     std::vector<std::string> else_children;
     skip_whitespace();
+    // Only whitespace may separate an @if body from its @else; a comment
+    // starts a text run and must not strand the @else as raw output.
+    const std::size_t after_comments = skip_whitespace_and_comments(markup_, cursor_);
+    if (after_comments > cursor_ && after_comments < markup_.size() &&
+        markup_[after_comments] == '@') {
+      if (const auto separated_else = match_directive(markup_, after_comments);
+          separated_else.has_value() && separated_else->name == "else") {
+        return make_error(TranspileErrorKind::UnexpectedToken, after_comments,
+                          "unexpected @else");
+      }
+    }
     if (cursor_ < markup_.size() && markup_[cursor_] == '@') {
       if (const auto else_match = match_directive(markup_, cursor_);
           else_match.has_value() && else_match->name == "else") {

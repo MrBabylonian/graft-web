@@ -1250,3 +1250,106 @@ TEST(Transpiler, EmitsSuspenseDirectiveWithCommentAndLiteralFallback) {
             "graft::suspense(banner(\"http://x\"), std::vector<graft::Node>{"
             "graft::element(\"p\").build()})");
 }
+
+TEST(Transpiler, RejectsDuplicatePortalArgumentAfterBlockComment) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{@portal (target = host, /* note, */ target = other) { <p>x</p> }}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::DuplicateAttribute);
+}
+
+TEST(Transpiler, RejectsDuplicatePortalArgumentAfterLineComment) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{@portal (target = host, // note,\n target = other) { <p>x</p> }}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::DuplicateAttribute);
+}
+
+TEST(Transpiler, RejectsUnknownPortalArgumentAfterBlockComment) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{@portal (target = host, /* note, */ before = other) { <p>x</p> }}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnsupportedAttribute);
+}
+
+TEST(Transpiler, RejectsUnknownPortalArgumentAfterLineComment) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{@portal (target = host, // note,\n before = other) { <p>x</p> }}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnsupportedAttribute);
+}
+
+TEST(Transpiler, RejectsBareSecondPortalArgument) {
+  const Transpiler transpiler;
+  const auto result =
+      transpiler.transpile("@markup{@portal (target = host, other) { <p>x</p> }}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnexpectedToken);
+  EXPECT_NE(result.error().message().find("named argument"), std::string::npos);
+}
+
+TEST(Transpiler, RejectsQuotedSecondSuspenseArgument) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{@suspense (fallback = spinner(), \"k\") { <p>x</p> }}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnexpectedToken);
+  EXPECT_NE(result.error().message().find("named argument"), std::string::npos);
+}
+
+TEST(Transpiler, EmitsPortalWithStringArgumentContainingComma) {
+  const Transpiler transpiler;
+  const auto result =
+      transpiler.transpile("@markup{@portal (target = lookup(\"a,b\")) { <p /> }}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::portal(graft::element(\"p\").build(), lookup(\"a,b\"))");
+}
+
+TEST(Transpiler, EmitsPortalWithNestedTemplateArgument) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{@portal (target = std::map<int, std::pair<int, int>>{}) { <p /> }}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::portal(graft::element(\"p\").build(), "
+            "std::map<int, std::pair<int, int>>{})");
+}
+
+TEST(Transpiler, EmitsPortalWithCommentContainingComma) {
+  const Transpiler transpiler;
+  const auto result =
+      transpiler.transpile("@markup{@portal (target = /* , */ host) { <p /> }}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(), "graft::portal(graft::element(\"p\").build(), host)");
+}
+
+TEST(Transpiler, EmitsPortalWithSubscriptArgumentContainingComma) {
+  const Transpiler transpiler;
+  const auto result =
+      transpiler.transpile("@markup{@portal (target = table[1, 2]) { <p /> }}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(), "graft::portal(graft::element(\"p\").build(), table[1, 2])");
+}
+
+TEST(Transpiler, RejectsBlockCommentBeforeElseDirective) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{<div>@if (ready) { <p>a</p> } /* note */ @else { <p>b</p> }</div>}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnexpectedToken);
+  EXPECT_NE(result.error().message().find("unexpected @else"), std::string::npos);
+}
+
+TEST(Transpiler, RejectsLineCommentBeforeElseDirective) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{<div>@if (ready) { <p>a</p> } // note\n@else { <p>b</p> }</div>}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnexpectedToken);
+  EXPECT_NE(result.error().message().find("unexpected @else"), std::string::npos);
+}
