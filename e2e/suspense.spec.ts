@@ -1,15 +1,15 @@
 import { test, expect } from '@playwright/test';
-import { example_url, wait_for_wasm_done } from './helpers';
+import { exampleUrl, waitForWasmDone } from './helpers';
 
-const page_url = (scenario: string) =>
-  `${example_url('suspense')}?scenario=${scenario}`;
+const pageUrl = (scenario: string) =>
+  `${exampleUrl('suspense')}?scenario=${scenario}`;
 
 const open = async (page: import('@playwright/test').Page, scenario: string) => {
-  await page.goto(page_url(scenario));
-  await wait_for_wasm_done(page);
+  await page.goto(pageUrl(scenario));
+  await waitForWasmDone(page);
 };
 
-const root_order = (page: import('@playwright/test').Page) =>
+const rootOrder = (page: import('@playwright/test').Page) =>
   page.evaluate(() =>
     Array.from(document.querySelectorAll('#root > *')).map((element) => element.id),
   );
@@ -27,12 +27,12 @@ test('a hydrated boundary adopts the server fallback and swaps in the content wh
   );
   expect(adopted).toBe(true);
   await expect(page.locator('#content')).toHaveCount(0);
-  expect(await root_order(page)).toEqual(['finish', 'fallback', 'tail']);
+  expect(await rootOrder(page)).toEqual(['finish', 'fallback', 'tail']);
 
   await page.locator('#finish').click();
   await expect(page.locator('#content')).toHaveText('Loaded');
   await expect(page.locator('#fallback')).toHaveCount(0);
-  const order = await root_order(page);
+  const order = await rootOrder(page);
   expect(order.indexOf('content')).toBeGreaterThan(order.indexOf('finish'));
   expect(order.indexOf('content')).toBeLessThan(order.indexOf('tail'));
 });
@@ -44,10 +44,10 @@ test('a mounted boundary shows its fallback, then the content in its place', asy
 
   await expect(page.locator('#fallback')).toHaveText('Loading');
   await expect(page.locator('#content')).toHaveCount(0);
-  expect(await root_order(page)).toEqual(['finish', 'fallback', 'tail']);
+  expect(await rootOrder(page)).toEqual(['finish', 'fallback', 'tail']);
 
   await page.locator('#finish').click();
   await expect(page.locator('#content')).toHaveText('Loaded');
   await expect(page.locator('#fallback')).toHaveCount(0);
-  expect(await root_order(page)).toEqual(['finish', 'content', 'tail']);
+  expect(await rootOrder(page)).toEqual(['finish', 'content', 'tail']);
 });

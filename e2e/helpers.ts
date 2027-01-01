@@ -1,50 +1,50 @@
 import type { Page, Route } from '@playwright/test';
 
-interface wasm_globals {
+interface WasmGlobals {
   __wasmDone?: boolean;
 }
 
-export const example_url = (name: string, port = 8124): string =>
+export const exampleUrl = (name: string, port = 8124): string =>
   `http://127.0.0.1:${port}/e2e/${name}.html`;
 
-export async function wait_for_wasm_done(page: Page): Promise<void> {
+export async function waitForWasmDone(page: Page): Promise<void> {
   await page.waitForFunction(
-    () => (globalThis as unknown as wasm_globals).__wasmDone === true,
+    () => (globalThis as unknown as WasmGlobals).__wasmDone === true,
     null,
     { timeout: 15000 },
   );
 }
 
-export interface held_gate {
+export interface HeldGate {
   started: Promise<void>;
   release: () => void;
   fulfilled: () => boolean;
   handle: (route: Route, response: { status: number; body: string }) => Promise<void>;
 }
 
-export function make_gate(): held_gate {
-  let release_gate: () => void = () => {};
-  let started_resolve: () => void = () => {};
-  let is_fulfilled = false;
-  const held = new Promise<void>((resolve) => { release_gate = resolve; });
-  const started = new Promise<void>((resolve) => { started_resolve = resolve; });
+export function makeGate(): HeldGate {
+  let releaseGate: () => void = () => {};
+  let startedResolve: () => void = () => {};
+  let isFulfilled = false;
+  const held = new Promise<void>((resolve) => { releaseGate = resolve; });
+  const started = new Promise<void>((resolve) => { startedResolve = resolve; });
   return {
     started,
-    release: () => release_gate(),
-    fulfilled: () => is_fulfilled,
+    release: () => releaseGate(),
+    fulfilled: () => isFulfilled,
     handle: async (route, response) => {
-      started_resolve();
+      startedResolve();
       await held;
       await route.fulfill(response);
-      is_fulfilled = true;
+      isFulfilled = true;
     },
   };
 }
 
-export async function held_route(
+export async function heldRoute(
   page: Page,
   pattern: string,
-  gate: held_gate,
+  gate: HeldGate,
   response: { status: number; body: string },
 ): Promise<void> {
   await page.route(pattern, (route) => gate.handle(route, response));

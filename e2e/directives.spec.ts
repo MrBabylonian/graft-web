@@ -1,9 +1,9 @@
 import { test, expect } from '@playwright/test';
-import { example_url, wait_for_wasm_done } from './helpers';
+import { exampleUrl, waitForWasmDone } from './helpers';
 
 test('directives example renders every approved markup construct', async ({ page }) => {
-  await page.goto(example_url('directives'));
-  await wait_for_wasm_done(page);
+  await page.goto(exampleUrl('directives'));
+  await waitForWasmDone(page);
 
   await expect(page.locator('#branch')).toHaveText('off');
   await page.locator('#toggle').click();

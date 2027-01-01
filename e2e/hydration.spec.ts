@@ -1,12 +1,12 @@
 import { test, expect } from '@playwright/test';
-import { example_url, wait_for_wasm_done } from './helpers';
+import { exampleUrl, waitForWasmDone } from './helpers';
 
-const page_url = (scenario: string) =>
-  `${example_url('hydration')}?scenario=${scenario}`;
+const pageUrl = (scenario: string) =>
+  `${exampleUrl('hydration')}?scenario=${scenario}`;
 
 test('hydration adopts the parsed markup and wires handlers to it', async ({ page }) => {
-  await page.goto(page_url('match'));
-  await wait_for_wasm_done(page);
+  await page.goto(pageUrl('match'));
+  await waitForWasmDone(page);
 
   const outcome = await page.evaluate(() => (globalThis as any).__hydration);
   expect(outcome.status).toBe('hydrated');
@@ -30,15 +30,15 @@ test('hydration adopts the parsed markup and wires handlers to it', async ({ pag
   await expect(paragraph).toHaveText('Count: 2');
 
   // Updates reach the adopted button without replacing it.
-  const still_adopted = await page.evaluate(
+  const stillAdopted = await page.evaluate(
     () => (globalThis as any).__before.button === document.querySelector('#app button'),
   );
-  expect(still_adopted).toBe(true);
+  expect(stillAdopted).toBe(true);
 });
 
 test('a markup mismatch fails hydration and the app mounts fresh', async ({ page }) => {
-  await page.goto(page_url('mismatch'));
-  await wait_for_wasm_done(page);
+  await page.goto(pageUrl('mismatch'));
+  await waitForWasmDone(page);
 
   const outcome = await page.evaluate(() => (globalThis as any).__hydration);
   expect(outcome.status).toBe('fell-back');

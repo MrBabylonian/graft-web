@@ -1,9 +1,9 @@
 import { test, expect } from '@playwright/test';
-import { example_url, wait_for_wasm_done } from './helpers';
+import { exampleUrl, waitForWasmDone } from './helpers';
 
 test('router links navigate without reload and browser back restores the route', async ({ page }) => {
-  await page.goto(example_url('router'));
-  await wait_for_wasm_done(page);
+  await page.goto(exampleUrl('router'));
+  await waitForWasmDone(page);
 
   await expect(page.locator('#view')).toHaveText('Not found');
 

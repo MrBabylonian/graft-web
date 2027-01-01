@@ -1,10 +1,10 @@
 import { test, expect } from '@playwright/test';
-import { example_url, wait_for_wasm_done } from './helpers';
+import { exampleUrl, waitForWasmDone } from './helpers';
 
 test('workers example computes Fibonacci in a real worker while the page stays responsive', async ({ page }) => {
   test.setTimeout(120000);
-  await page.goto(example_url('workers'));
-  await wait_for_wasm_done(page);
+  await page.goto(exampleUrl('workers'));
+  await waitForWasmDone(page);
 
   await expect(page.locator('#result')).toHaveText('waiting');
   await expect(page.locator('#heartbeat')).toHaveText('0');
@@ -45,7 +45,7 @@ test('workers example computes Fibonacci in a real worker while the page stays r
 
   // Reload destroys every connection; a fresh spawn must compute again.
   await page.reload();
-  await wait_for_wasm_done(page);
+  await waitForWasmDone(page);
   await expect(page.locator('#result')).toHaveText('waiting');
   await page.locator('#compute').click();
   await expect(page.locator('#result')).toHaveText('fib(44) = 701408733', { timeout: 60000 });

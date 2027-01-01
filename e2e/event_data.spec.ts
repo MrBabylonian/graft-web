@@ -1,9 +1,9 @@
 import { test, expect } from '@playwright/test';
-import { example_url, wait_for_wasm_done } from './helpers';
+import { exampleUrl, waitForWasmDone } from './helpers';
 
 test('handlers receive keyboard, mouse and form event data in the browser', async ({ page }) => {
-  await page.goto(example_url('event_data'));
-  await wait_for_wasm_done(page);
+  await page.goto(exampleUrl('event_data'));
+  await waitForWasmDone(page);
 
   await page.locator('#key-input').focus();
   await page.keyboard.press('Shift+A');

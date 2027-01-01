@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { example_url, wait_for_wasm_done } from './helpers';
+import { exampleUrl, waitForWasmDone } from './helpers';
 
 const failures = [
   { button: '#handler', message: 'the handler failed' },
@@ -8,8 +8,8 @@ const failures = [
 
 for (const { button, message } of failures) {
   test(`a failure where ${message} reaches the custom callback`, async ({ page }) => {
-    await page.goto(example_url('failure'));
-    await wait_for_wasm_done(page);
+    await page.goto(exampleUrl('failure'));
+    await waitForWasmDone(page);
 
     await page.locator(button).click();
 
@@ -31,8 +31,8 @@ for (const { button, message } of scriptErrors) {
   }) => {
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
-    await page.goto(example_url('failure'));
-    await wait_for_wasm_done(page);
+    await page.goto(exampleUrl('failure'));
+    await waitForWasmDone(page);
 
     await page.locator(button).click();
 

@@ -1,9 +1,9 @@
 import { test, expect } from '@playwright/test';
-import { example_url, wait_for_wasm_done } from './helpers';
+import { exampleUrl, waitForWasmDone } from './helpers';
 
 test('Counter example increments through a real browser click', async ({ page }) => {
-  await page.goto(example_url('counter'));
-  await wait_for_wasm_done(page);
+  await page.goto(exampleUrl('counter'));
+  await waitForWasmDone(page);
 
   const paragraph = page.locator('main p');
   await expect(paragraph).toHaveText('Count: 0');
