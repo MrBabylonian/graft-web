@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <variant>
@@ -289,6 +290,21 @@ TEST(DomLocation, ListenerCanRemoveItselfDuringNotification) {
   EXPECT_EQ(dom.location_listener_count(), 0);
   dom.notify_location_changed();
   EXPECT_EQ(calls, 1);
+}
+
+TEST(DomLocation, ListenerDestroyingDomDuringNotificationIsSafe) {
+  auto dom = std::make_unique<test::FakeDom>();
+  int first_calls = 0;
+  int second_calls = 0;
+  dom->add_location_listener([&dom, &first_calls] {
+    ++first_calls;
+    dom.reset();
+  });
+  dom->add_location_listener([&second_calls] { ++second_calls; });
+
+  dom->notify_location_changed();
+  EXPECT_EQ(first_calls, 1);
+  EXPECT_EQ(second_calls, 0);
 }
 
 TEST(RouterHooks, UseRouteReadsCurrentRoute) {
