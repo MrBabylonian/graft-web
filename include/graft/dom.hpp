@@ -5,9 +5,11 @@
 #include <expected>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "graft/error.hpp"
@@ -65,23 +67,53 @@ using LocationListenerId = std::uint64_t;
 // the snapshot and removal rules stay identical.
 class LocationListenerRegistry {
  public:
+  LocationListenerRegistry() = default;
+
+  LocationListenerRegistry(const LocationListenerRegistry& other)
+      : state_(clone_state(other.state_.get())) {}
+
+  LocationListenerRegistry& operator=(const LocationListenerRegistry& other) {
+    if (this != &other) {
+      std::shared_ptr<State> replacement = clone_state(other.state_.get());
+      retire_state();
+      state_ = std::move(replacement);
+    }
+    return *this;
+  }
+
+  LocationListenerRegistry(LocationListenerRegistry&& other) noexcept
+      : state_(std::move(other.state_)) {}
+
+  LocationListenerRegistry& operator=(LocationListenerRegistry&& other) noexcept {
+    if (this != &other) {
+      retire_state();
+      state_ = std::move(other.state_);
+    }
+    return *this;
+  }
+
+  ~LocationListenerRegistry() { retire_state(); }
+
   [[nodiscard]] LocationListenerId add(LocationListener listener) {
-    const LocationListenerId listener_id = next_listener_id_++;
-    listeners_.emplace(listener_id, std::move(listener));
+    const LocationListenerId listener_id = state_->next_listener_id++;
+    state_->listeners.emplace(listener_id, std::move(listener));
     return listener_id;
   }
 
-  void remove(LocationListenerId listener_id) { listeners_.erase(listener_id); }
+  void remove(LocationListenerId listener_id) { state_->listeners.erase(listener_id); }
 
   void notify() {
+    // Hold the state locally so a listener that destroys the owning Dom
+    // cannot free the listener map while this loop is still using it.
+    const std::shared_ptr<State> state = state_;
     std::vector<LocationListenerId> listener_ids;
-    listener_ids.reserve(listeners_.size());
-    for (const auto& [listener_id, listener] : listeners_) {
+    listener_ids.reserve(state->listeners.size());
+    for (const auto& [listener_id, listener] : state->listeners) {
       listener_ids.push_back(listener_id);
     }
     for (const LocationListenerId listener_id : listener_ids) {
-      const auto iterator = listeners_.find(listener_id);
-      if (iterator == listeners_.end()) {
+      const auto iterator = state->listeners.find(listener_id);
+      if (iterator == state->listeners.end()) {
         continue;
       }
       // A copy: the listener may remove itself or others while running.
@@ -90,13 +122,35 @@ class LocationListenerRegistry {
     }
   }
 
-  [[nodiscard]] std::size_t size() const noexcept { return listeners_.size(); }
+  [[nodiscard]] std::size_t size() const noexcept {
+    return state_ == nullptr ? 0 : state_->listeners.size();
+  }
 
-  [[nodiscard]] bool empty() const noexcept { return listeners_.empty(); }
+  [[nodiscard]] bool empty() const noexcept {
+    return state_ == nullptr || state_->listeners.empty();
+  }
 
  private:
-  std::map<LocationListenerId, LocationListener> listeners_;
-  LocationListenerId next_listener_id_{1};
+  struct State {
+    std::map<LocationListenerId, LocationListener> listeners;
+    LocationListenerId next_listener_id{1};
+  };
+
+  static std::shared_ptr<State> clone_state(const State* source) {
+    return source == nullptr ? std::make_shared<State>() : std::make_shared<State>(*source);
+  }
+
+  // Clearing the shared listeners makes pending notifications skip
+  // callbacks once their registry has been destroyed.
+  void retire_state() noexcept {
+    if (state_ == nullptr) {
+      return;
+    }
+    state_->listeners.clear();
+    state_.reset();
+  }
+
+  std::shared_ptr<State> state_{std::make_shared<State>()};
 };
 
 // Abstraction over the host document. High-level runtime code

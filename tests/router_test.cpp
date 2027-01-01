@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <variant>
@@ -291,6 +292,21 @@ TEST(DomLocation, ListenerCanRemoveItselfDuringNotification) {
   EXPECT_EQ(calls, 1);
 }
 
+TEST(DomLocation, ListenerDestroyingDomDuringNotificationIsSafe) {
+  auto dom = std::make_unique<test::FakeDom>();
+  int first_calls = 0;
+  int second_calls = 0;
+  dom->add_location_listener([&dom, &first_calls] {
+    ++first_calls;
+    dom.reset();
+  });
+  dom->add_location_listener([&second_calls] { ++second_calls; });
+
+  dom->notify_location_changed();
+  EXPECT_EQ(first_calls, 1);
+  EXPECT_EQ(second_calls, 0);
+}
+
 TEST(RouterHooks, UseRouteReadsCurrentRoute) {
   test::FakeDom dom;
   ASSERT_TRUE(dom.push_history("/user/42").has_value());
@@ -339,6 +355,28 @@ TEST(RouterHooks, UseRouteFallsBackWhenCurrentUrlFails) {
   ASSERT_TRUE(root.has_value());
   ASSERT_TRUE(seen.has_value());
   EXPECT_EQ(*seen, Routes{NotFound{}});
+}
+
+TEST(RouterHooks, UseRouteFallsBackWhenInjectedCurrentUrlFails) {
+  test::FakeDom dom;
+  ASSERT_TRUE(dom.push_history("/user/42").has_value());
+  dom.fail_next_current_url(
+      DomError{DomErrorKind::HistoryOperationFailed, "current url unavailable"});
+  const DomNodeId host = *dom.create_element("main", std::nullopt);
+  std::optional<Routes> seen;
+  auto root = RenderRoot::create(
+      dom,
+      component_of([&seen] {
+        seen = use_route<Routes>();
+        return text_node("view");
+      }),
+      host);
+  ASSERT_TRUE(root.has_value());
+  ASSERT_TRUE(seen.has_value());
+  EXPECT_EQ(*seen, Routes{NotFound{}});
+  const std::expected<std::string, DomError> current_url = dom.current_url();
+  ASSERT_TRUE(current_url.has_value());
+  EXPECT_EQ(*current_url, "/user/42");
 }
 
 TEST(RouterHooks, LocationSubscriptionMoveAndReset) {
