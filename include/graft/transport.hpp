@@ -152,9 +152,11 @@ void send_over_connection(ClientSharedState& shared, Envelope envelope);
 
 // Returns the connection a client sends over, spawning the worker
 // on first need: with Shared, a worker service has one connection;
-// with Dedicated, each client gets its own. The spawn sink holds only
-// a weak reference to the shared state, so a late worker output after
-// the client state is gone is dropped.
+// with Dedicated, each client gets its own. A failed spawn (null
+// WorkerConnection) returns the no-connection sentinel 0 and is
+// not cached, so the next send retries the spawn. The spawn sink
+// holds only a weak reference to the shared state, so a late worker
+// output after the client state is gone is dropped.
 std::uint64_t ensure_client_connection(const std::shared_ptr<ClientSharedState>& shared,
                                        std::uint64_t client_id);
 
@@ -267,14 +269,17 @@ class WorkerClient {
   // The send-only dispatcher form: a copyable callable bound to
   // this client and one message type. It sends without naming the
   // client type at the call site, and outlives the client object
-  // (the shared state stays alive through the callable).
+  // (the shared state stays alive through the callable). The
+  // connection is resolved on each invocation, so a dispatcher
+  // created before its worker service is registered retries the
+  // spawn on the next call instead of reusing a failed one.
   template <MessageCodec MessageType>
   auto dispatcher() {
     const std::uint64_t client_id = shared_->next_client_id++;
-    const std::uint64_t connection_id = detail::ensure_client_connection(shared_, client_id);
-    return [shared = shared_, client_id, connection_id](const MessageType& message) {
+    return [shared = shared_, client_id](const MessageType& message) {
       const std::size_t variant_index = detail::message_variant_index<MessageType, Message>;
       const std::string message_json = MessageType::codec().encode_message(message);
+      const std::uint64_t connection_id = detail::ensure_client_connection(shared, client_id);
       detail::send_over_connection(
           *shared, Envelope{variant_index, message_json, connection_id, client_id});
     };
