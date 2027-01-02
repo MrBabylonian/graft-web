@@ -82,12 +82,15 @@ class LocationListenerRegistry {
   }
 
   LocationListenerRegistry(LocationListenerRegistry&& other) noexcept
-      : state_(std::move(other.state_)) {}
+      : state_(std::move(other.state_)) {
+    other.state_ = std::make_shared<State>();
+  }
 
   LocationListenerRegistry& operator=(LocationListenerRegistry&& other) noexcept {
     if (this != &other) {
       retire_state();
       state_ = std::move(other.state_);
+      other.state_ = std::make_shared<State>();
     }
     return *this;
   }
