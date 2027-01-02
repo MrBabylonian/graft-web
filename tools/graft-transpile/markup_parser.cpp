@@ -464,11 +464,17 @@ std::expected<std::string, TranspileError> MarkupParser::parse_node(
   while (cursor_ < markup_.size() && markup_[cursor_] != '<' && markup_[cursor_] != '{' &&
          !(stop_text_at_closing_brace && markup_[cursor_] == '}')) {
     if (markup_[cursor_] == '@') {
-      if (const auto directive = match_directive(markup_, cursor_)) {
-        const std::size_t next = skip_whitespace_from(markup_, directive->end);
+      std::size_t name_end = cursor_ + 1;
+      while (name_end < markup_.size() && is_directive_character(markup_[name_end])) {
+        ++name_end;
+      }
+      if (name_end > cursor_ + 1) {
+        const std::size_t next = skip_whitespace_and_comments(markup_, name_end);
         if (next < markup_.size() && (markup_[next] == '(' || markup_[next] == '{')) {
           return make_error(TranspileErrorKind::UnexpectedToken, cursor_,
-                            "directive @" + std::string{directive->name} + " must not follow text");
+                            "directive @" +
+                                std::string{markup_.substr(cursor_ + 1, name_end - cursor_ - 1)} +
+                                " must not follow text");
         }
       }
     }
@@ -479,6 +485,17 @@ std::expected<std::string, TranspileError> MarkupParser::parse_node(
     return std::string{};
   }
   return "graft::text_node(" + quoted(escape_text(text)) + ")";
+}
+
+std::expected<void, TranspileError> MarkupParser::reject_comment_separated_else() const {
+  const std::size_t after_comments = skip_whitespace_and_comments(markup_, cursor_);
+  if (after_comments > cursor_ && after_comments < markup_.size() && markup_[after_comments] == '@') {
+    if (const auto separated_else = match_directive(markup_, after_comments);
+        separated_else.has_value() && separated_else->name == "else") {
+      return make_error(TranspileErrorKind::UnexpectedToken, after_comments, "unexpected @else");
+    }
+  }
+  return {};
 }
 
 std::expected<std::string, TranspileError> MarkupParser::parse_directive(
@@ -511,16 +528,8 @@ std::expected<std::string, TranspileError> MarkupParser::parse_directive(
     }
     std::vector<std::string> else_children;
     skip_whitespace();
-    // Only whitespace may separate an @if body from its @else; a comment
-    // starts a text run and must not strand the @else as raw output.
-    const std::size_t after_comments = skip_whitespace_and_comments(markup_, cursor_);
-    if (after_comments > cursor_ && after_comments < markup_.size() &&
-        markup_[after_comments] == '@') {
-      if (const auto separated_else = match_directive(markup_, after_comments);
-          separated_else.has_value() && separated_else->name == "else") {
-        return make_error(TranspileErrorKind::UnexpectedToken, after_comments,
-                          "unexpected @else");
-      }
+    if (auto check = reject_comment_separated_else(); !check.has_value()) {
+      return std::unexpected<TranspileError>{check.error()};
     }
     if (cursor_ < markup_.size() && markup_[cursor_] == '@') {
       if (const auto else_match = match_directive(markup_, cursor_);
@@ -533,16 +542,8 @@ std::expected<std::string, TranspileError> MarkupParser::parse_directive(
         }
         else_children = std::move(*parsed_else);
         skip_whitespace();
-        // Only whitespace may separate an @else body from a second @else;
-        // a comment starts a text run and must not strand it as raw output.
-        const std::size_t after_comments = skip_whitespace_and_comments(markup_, cursor_);
-        if (after_comments > cursor_ && after_comments < markup_.size() &&
-            markup_[after_comments] == '@') {
-          if (const auto separated_else = match_directive(markup_, after_comments);
-              separated_else.has_value() && separated_else->name == "else") {
-            return make_error(TranspileErrorKind::UnexpectedToken, after_comments,
-                              "unexpected @else");
-          }
+        if (auto check = reject_comment_separated_else(); !check.has_value()) {
+          return std::unexpected<TranspileError>{check.error()};
         }
         if (cursor_ < markup_.size() && markup_[cursor_] == '@') {
           if (const auto second_else = match_directive(markup_, cursor_);

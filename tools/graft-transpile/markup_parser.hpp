@@ -58,6 +58,11 @@ class MarkupParser {
                                                                           std::size_t depth) const;
   [[nodiscard]] std::expected<std::string, TranspileError> parse_directive(
       std::string_view foreign_namespace, std::size_t depth, DirectiveMatch directive) const;
+  // Rejects an @else that follows the current position only after a
+  // comment (whitespace alone has already been consumed by the
+  // caller): such an @else would otherwise be parsed as a text run
+  // instead of an error.
+  [[nodiscard]] std::expected<void, TranspileError> reject_comment_separated_else() const;
   [[nodiscard]] std::expected<std::string, TranspileError> parse_parenthesized_header(
       std::string_view directive_name) const;
   [[nodiscard]] std::expected<std::string, TranspileError> parse_named_directive_argument(
