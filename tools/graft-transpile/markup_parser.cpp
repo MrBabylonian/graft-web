@@ -463,6 +463,15 @@ std::expected<std::string, TranspileError> MarkupParser::parse_node(
   const std::size_t start = cursor_;
   while (cursor_ < markup_.size() && markup_[cursor_] != '<' && markup_[cursor_] != '{' &&
          !(stop_text_at_closing_brace && markup_[cursor_] == '}')) {
+    if (markup_[cursor_] == '@') {
+      if (const auto directive = match_directive(markup_, cursor_)) {
+        const std::size_t next = skip_whitespace_from(markup_, directive->end);
+        if (next < markup_.size() && (markup_[next] == '(' || markup_[next] == '{')) {
+          return make_error(TranspileErrorKind::UnexpectedToken, cursor_,
+                            "directive @" + std::string{directive->name} + " must not follow text");
+        }
+      }
+    }
     ++cursor_;
   }
   const std::string_view text = trim(markup_.substr(start, cursor_ - start));
@@ -524,6 +533,17 @@ std::expected<std::string, TranspileError> MarkupParser::parse_directive(
         }
         else_children = std::move(*parsed_else);
         skip_whitespace();
+        // Only whitespace may separate an @else body from a second @else;
+        // a comment starts a text run and must not strand it as raw output.
+        const std::size_t after_comments = skip_whitespace_and_comments(markup_, cursor_);
+        if (after_comments > cursor_ && after_comments < markup_.size() &&
+            markup_[after_comments] == '@') {
+          if (const auto separated_else = match_directive(markup_, after_comments);
+              separated_else.has_value() && separated_else->name == "else") {
+            return make_error(TranspileErrorKind::UnexpectedToken, after_comments,
+                              "unexpected @else");
+          }
+        }
         if (cursor_ < markup_.size() && markup_[cursor_] == '@') {
           if (const auto second_else = match_directive(markup_, cursor_);
               second_else.has_value() && second_else->name == "else") {
