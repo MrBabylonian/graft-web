@@ -1389,3 +1389,111 @@ TEST(Transpiler, KeepsBareDirectiveNameInText) {
   EXPECT_EQ(result.value(),
             "graft::element(\"p\").child(graft::text_node(\"meet @if you can\")).build()");
 }
+
+TEST(Transpiler, RejectsBlockCommentSeparatedIfAfterText) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{<p>hello @if /* note */ (ready) { <span>yes</span> }</p>}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnexpectedToken);
+  EXPECT_NE(result.error().message().find("directive @if"), std::string::npos);
+}
+
+TEST(Transpiler, RejectsLineCommentSeparatedIfAfterText) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{<p>hello @if // note\n (ready) { <span>yes</span> }</p>}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnexpectedToken);
+  EXPECT_NE(result.error().message().find("directive @if"), std::string::npos);
+}
+
+TEST(Transpiler, RejectsBlockCommentSeparatedFragmentAfterText) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{<p>hello @fragment /* note */ { <span>yes</span> }</p>}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnexpectedToken);
+  EXPECT_NE(result.error().message().find("directive @fragment"), std::string::npos);
+}
+
+TEST(Transpiler, RejectsSecondElseDirectiveAfterLineComment) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{<div>@if (ready) { <p>a</p> } @else { <p>b</p> } // note\n"
+      "@else { <p>c</p> }</div>}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnexpectedToken);
+  EXPECT_NE(result.error().message().find("unexpected @else"), std::string::npos);
+}
+
+TEST(Transpiler, RejectsForDirectiveAfterTextWithParenthesizedHeader) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{<p>hello @for (const auto& item : items) { <span>yes</span> }</p>}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnexpectedToken);
+  EXPECT_NE(result.error().message().find("directive @for"), std::string::npos);
+}
+
+TEST(Transpiler, RejectsSuspenseDirectiveAfterTextWithParenthesizedHeader) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{<p>hello @suspense (fallback = spinner()) { <span>yes</span> }</p>}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnexpectedToken);
+  EXPECT_NE(result.error().message().find("directive @suspense"), std::string::npos);
+}
+
+TEST(Transpiler, RejectsPortalDirectiveAfterTextWithParenthesizedHeader) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{<p>hello @portal (target = host) { <span>yes</span> }</p>}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnexpectedToken);
+  EXPECT_NE(result.error().message().find("directive @portal"), std::string::npos);
+}
+
+TEST(Transpiler, RejectsElseDirectiveAfterTextWithBraceBody) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{<p>hello @else { <span>yes</span> }</p>}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnexpectedToken);
+  EXPECT_NE(result.error().message().find("directive @else"), std::string::npos);
+}
+
+TEST(Transpiler, RejectsUnknownDirectiveAfterTextWithParenthesizedHeader) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{<p>hello @foo (x) { <span>yes</span> }</p>}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnexpectedToken);
+  EXPECT_NE(result.error().message().find("directive @foo"), std::string::npos);
+}
+
+TEST(Transpiler, RejectsUnknownDirectiveAfterTextWithBraceBody) {
+  const Transpiler transpiler;
+  const auto result =
+      transpiler.transpile("@markup{<p>hello @foo { <span>yes</span> }</p>}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnexpectedToken);
+  EXPECT_NE(result.error().message().find("directive @foo"), std::string::npos);
+}
+
+TEST(Transpiler, RejectsCommentSeparatedUnknownDirectiveAfterText) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile(
+      "@markup{<p>hello @foo /* note */ (x) { <span>yes</span> }</p>}");
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().kind(), TranspileErrorKind::UnexpectedToken);
+  EXPECT_NE(result.error().message().find("directive @foo"), std::string::npos);
+}
+
+TEST(Transpiler, KeepsBareUnknownDirectiveNameInText) {
+  const Transpiler transpiler;
+  const auto result = transpiler.transpile("@markup{<p>hello @foo bar</p>}");
+  ASSERT_TRUE(result.has_value()) << result.error().message();
+  EXPECT_EQ(result.value(),
+            "graft::element(\"p\").child(graft::text_node(\"hello @foo bar\")).build()");
+}
