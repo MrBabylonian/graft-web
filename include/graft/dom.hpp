@@ -84,15 +84,20 @@ class LocationListenerRegistry {
   }
 
   LocationListenerRegistry(LocationListenerRegistry&& other)
-      : state_(std::move(other.state_)) {
-    other.state_ = std::make_shared<State>();
+      : state_(std::make_shared<State>()) {
+    // Allocate the replacement first, so an allocation failure leaves
+    // other with its state intact; the swap then steals it.
+    std::swap(state_, other.state_);
   }
 
   LocationListenerRegistry& operator=(LocationListenerRegistry&& other) {
     if (this != &other) {
+      // Allocate the replacement first, so an allocation failure leaves
+      // both registries with their state intact.
+      std::shared_ptr<State> replacement = std::make_shared<State>();
       retire_state();
       state_ = std::move(other.state_);
-      other.state_ = std::make_shared<State>();
+      other.state_ = std::move(replacement);
     }
     return *this;
   }
