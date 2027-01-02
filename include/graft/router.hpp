@@ -517,6 +517,10 @@ Node make_link(Navigate navigate, const Routes& route, std::vector<Node> childre
   builder.attribute("href", Routes::path_of(route));
   builder.event("click", [navigate = std::move(navigate), route](Event& event) {
     event.prevent_default();
+    // A failed navigation has no render or error channel from this
+    // handler, and prevent_default has already run, so the browser
+    // will not fall back to its own navigation. A failed push leaves
+    // the URL unchanged, so the result is discarded deliberately.
     (void)navigate(route);
   });
   for (Node& child : children) {
