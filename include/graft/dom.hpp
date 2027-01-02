@@ -65,6 +65,8 @@ using LocationListenerId = std::uint64_t;
 
 // Keeps location-change subscribers; shared by Dom implementations so
 // the snapshot and removal rules stay identical.
+// Invariant: state_ is never null in a live registry; every constructor
+// and move operation leaves it pointing at a State.
 class LocationListenerRegistry {
  public:
   LocationListenerRegistry() = default;
@@ -81,12 +83,12 @@ class LocationListenerRegistry {
     return *this;
   }
 
-  LocationListenerRegistry(LocationListenerRegistry&& other) noexcept
+  LocationListenerRegistry(LocationListenerRegistry&& other)
       : state_(std::move(other.state_)) {
     other.state_ = std::make_shared<State>();
   }
 
-  LocationListenerRegistry& operator=(LocationListenerRegistry&& other) noexcept {
+  LocationListenerRegistry& operator=(LocationListenerRegistry&& other) {
     if (this != &other) {
       retire_state();
       state_ = std::move(other.state_);
@@ -126,11 +128,11 @@ class LocationListenerRegistry {
   }
 
   [[nodiscard]] std::size_t size() const noexcept {
-    return state_ == nullptr ? 0 : state_->listeners.size();
+    return state_->listeners.size();
   }
 
   [[nodiscard]] bool empty() const noexcept {
-    return state_ == nullptr || state_->listeners.empty();
+    return state_->listeners.empty();
   }
 
  private:
