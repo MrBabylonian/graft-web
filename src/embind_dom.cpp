@@ -3,6 +3,7 @@
 #include <emscripten/html5.h>
 #include <emscripten/bind.h>
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <cstdint>
@@ -125,18 +126,27 @@ bool is_javascript_object(const val& value) {
   return !value.isNull() && value.typeOf().as<std::string>() == "object";
 }
 
+// A declared file-list length is untrusted: scan at most this many
+// entries even when the length claims more.
+constexpr std::uint32_t MAX_FILE_LIST_ENTRIES = 10000;
+
 std::vector<std::string> read_file_names(const val& target) {
   const val files = target["files"];
   if (!is_javascript_object(files)) {
     return {};
   }
-  const auto length = read_integer_property(files, "length");
-  if (!length || *length < 0) {
+  const auto length = read_unsigned_property(files, "length");
+  if (!length) {
     return {};
   }
+  const std::uint32_t scan_limit = std::min<std::uint32_t>(*length, MAX_FILE_LIST_ENTRIES);
   std::vector<std::string> file_names;
-  for (int index = 0; index < *length; ++index) {
+  for (std::uint32_t index = 0; index < scan_limit; ++index) {
     const val entry = files[index];
+    // An absent entry ends the list: later indices are not probed.
+    if (entry.isUndefined()) {
+      break;
+    }
     if (!is_javascript_object(entry)) {
       continue;
     }

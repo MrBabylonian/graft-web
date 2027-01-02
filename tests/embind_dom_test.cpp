@@ -659,6 +659,34 @@ int main() {
   CHECK(guard_target_node.call<bool>("dispatchEvent", fractional_length_event));
   CHECK(guard_data.files.empty());
 
+  val huge_length_event = val::global("Event").new_(std::string{"ping"});
+  val sparse_files = val::object();
+  sparse_files.set("length", std::numeric_limits<std::uint32_t>::max());
+  val first_sparse_file = val::object();
+  first_sparse_file.set("name", std::string{"first.txt"});
+  val second_sparse_file = val::object();
+  second_sparse_file.set("name", std::string{"second.txt"});
+  sparse_files.set("0", first_sparse_file);
+  sparse_files.set("1", second_sparse_file);
+  guard_target_node.set("files", sparse_files);
+  CHECK(guard_target_node.call<bool>("dispatchEvent", huge_length_event));
+  const std::vector<std::string> expected_sparse_names{"first.txt", "second.txt"};
+  CHECK(guard_data.files == expected_sparse_names);
+
+  val capped_length_event = val::global("Event").new_(std::string{"ping"});
+  val capped_files = val::object();
+  capped_files.set("length", 10001);
+  for (int entry_index = 0; entry_index <= 10000; ++entry_index) {
+    val capped_entry = val::object();
+    capped_entry.set("name", std::string{"file-"} + std::to_string(entry_index) + ".txt");
+    capped_files.set(std::to_string(entry_index), capped_entry);
+  }
+  guard_target_node.set("files", capped_files);
+  CHECK(guard_target_node.call<bool>("dispatchEvent", capped_length_event));
+  CHECK(guard_data.files.size() == 10000);
+  CHECK(guard_data.files.front() == "file-0.txt");
+  CHECK(guard_data.files.back() == "file-9999.txt");
+
   val negative_index_event = val::global("Event").new_(std::string{"ping"});
   guard_target_node.set("selectedIndex", -1);
   val empty_files = val::object();
