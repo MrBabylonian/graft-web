@@ -444,3 +444,88 @@ TEST(AsyncHook, ServerRenderShowsValueForSynchronouslyCompletingTask) {
                  })})),
             "<!--graft:suspense--><p>sync</p><!--/graft:suspense-->");
 }
+
+// Label: behaviour-change — RED on base: a throwing factory propagates out of render and leaves incomplete pending work; discriminating: error captured as "factory boom", no suspension, same dependencies keep factory_calls == 1, dependency change retries.
+TEST(AsyncHook, FactoryThrowCapturedAsErrorAndRetriedOnDependencyChange) {
+  int factory_calls = 0;
+  std::string dependency{"/first"};
+  std::optional<AsyncSnapshot<std::string>> seen;
+  RenderHarness harness([&] {
+    const AsyncSnapshot<std::string> snapshot = use_task(
+        [&]() -> graft::Task<std::string> {
+          ++factory_calls;
+          throw std::runtime_error("factory boom");
+        },
+        DependencyList(dependency));
+    seen = snapshot;
+    return text_node(snapshot.error.has_value() ? "error" : "pending");
+  });
+  ASSERT_TRUE(harness.render().has_value());
+  EXPECT_EQ(factory_calls, 1);
+  ASSERT_TRUE(seen.has_value());
+  ASSERT_TRUE(seen->error.has_value());
+  EXPECT_EQ(seen->error.value(), "factory boom");
+  EXPECT_FALSE(seen->value.has_value());
+  EXPECT_FALSE(harness.scope->pending_work().has_value());
+
+  ASSERT_TRUE(harness.render().has_value());
+  EXPECT_EQ(factory_calls, 1);
+  ASSERT_TRUE(seen.has_value());
+  ASSERT_TRUE(seen->error.has_value());
+  EXPECT_EQ(seen->error.value(), "factory boom");
+  EXPECT_FALSE(harness.scope->pending_work().has_value());
+
+  dependency = "/second";
+  ASSERT_TRUE(harness.render().has_value());
+  EXPECT_EQ(factory_calls, 2);
+  ASSERT_TRUE(seen.has_value());
+  ASSERT_TRUE(seen->error.has_value());
+  EXPECT_EQ(seen->error.value(), "factory boom");
+  EXPECT_FALSE(harness.scope->pending_work().has_value());
+}
+
+// Label: behaviour-change — RED on base: a throwing factory propagates out of render; discriminating: an empty factory error message lands in snapshot.error as "unknown error" with no suspension.
+TEST(AsyncHook, FactoryThrowWithEmptyMessageUsesUnknownError) {
+  int factory_calls = 0;
+  std::optional<AsyncSnapshot<std::string>> seen;
+  RenderHarness harness([&] {
+    const AsyncSnapshot<std::string> snapshot = use_task(
+        [&]() -> graft::Task<std::string> {
+          ++factory_calls;
+          throw std::runtime_error("");
+        },
+        DependencyList(std::string{"/empty"}));
+    seen = snapshot;
+    return text_node(snapshot.error.has_value() ? "error" : "pending");
+  });
+  ASSERT_TRUE(harness.render().has_value());
+  EXPECT_EQ(factory_calls, 1);
+  ASSERT_TRUE(seen.has_value());
+  ASSERT_TRUE(seen->error.has_value());
+  EXPECT_EQ(seen->error.value(), "unknown error");
+  EXPECT_FALSE(seen->value.has_value());
+  EXPECT_FALSE(harness.scope->pending_work().has_value());
+}
+
+// Label: behaviour-change — RED on base: a throwing factory propagates out of render; discriminating: a non-std factory throw lands in snapshot.error as "unknown error" with no suspension.
+TEST(AsyncHook, FactoryThrowNonStdValueUsesUnknownError) {
+  int factory_calls = 0;
+  std::optional<AsyncSnapshot<std::string>> seen;
+  RenderHarness harness([&] {
+    const AsyncSnapshot<std::string> snapshot = use_task(
+        [&]() -> graft::Task<std::string> {
+          ++factory_calls;
+          throw 42;
+        },
+        DependencyList(std::string{"/non-std"}));
+    seen = snapshot;
+    return text_node(snapshot.error.has_value() ? "error" : "pending");
+  });
+  ASSERT_TRUE(harness.render().has_value());
+  EXPECT_EQ(factory_calls, 1);
+  ASSERT_TRUE(seen.has_value());
+  ASSERT_TRUE(seen->error.has_value());
+  EXPECT_EQ(seen->error.value(), "unknown error");
+  EXPECT_FALSE(seen->value.has_value());
+  EXPECT_FALSE(harness.scope->pending_work().has_value());
+}

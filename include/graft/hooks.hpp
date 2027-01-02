@@ -297,7 +297,20 @@ AsyncSnapshot<TaskValueT<std::invoke_result_t<MakeTask>>> use_task(
     state->started = true;
     const std::size_t generation = state->generation;
     const std::weak_ptr<TaskSlotState> weak_state = state;
-    state->task = make_task();
+    try {
+      state->task = make_task();
+    } catch (const std::exception& error) {
+      state->task.reset();
+      state->pending_work.reset();
+      const std::string message = error.what();
+      state->snapshot.error = message.empty() ? std::string{"unknown error"} : message;
+      return state->snapshot;
+    } catch (...) {
+      state->task.reset();
+      state->pending_work.reset();
+      state->snapshot.error = std::string{"unknown error"};
+      return state->snapshot;
+    }
     state->task->start([weak_state, generation, pending_work] {
       const std::shared_ptr<TaskSlotState> locked_state = weak_state.lock();
       if (!locked_state || locked_state->generation != generation ||
