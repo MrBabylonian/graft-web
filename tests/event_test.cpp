@@ -110,6 +110,7 @@ TEST(EventData, EventCarriesAllFields) {
 
   const Event event_from_moved_data{std::move(event_data)};
   expect_all_fields(event_from_moved_data);
+  EXPECT_TRUE(event_data.files.empty());
 }
 
 TEST(EventData, LegacyTargetValueConstructorKeepsBehaviour) {

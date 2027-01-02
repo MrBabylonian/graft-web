@@ -699,6 +699,26 @@ int main() {
   CHECK(guard_data.files.front() == "file-0.txt");
   CHECK(guard_data.files.back() == "file-9999.txt");
 
+  // An absent entry ends the scan even when later indices are
+  // present: index 1 is left unset, so only the index-0 name is
+  // reported, not the names at indices 2 and 3.
+  val hole_length_event = val::global("Event").new_(std::string{"ping"});
+  val holed_files = val::object();
+  holed_files.set("length", 4);
+  val before_hole_file = val::object();
+  before_hole_file.set("name", std::string{"before-hole.txt"});
+  val after_hole_first_file = val::object();
+  after_hole_first_file.set("name", std::string{"after-hole-first.txt"});
+  val after_hole_second_file = val::object();
+  after_hole_second_file.set("name", std::string{"after-hole-second.txt"});
+  holed_files.set("0", before_hole_file);
+  holed_files.set("2", after_hole_first_file);
+  holed_files.set("3", after_hole_second_file);
+  guard_target_node.set("files", holed_files);
+  CHECK(guard_target_node.call<bool>("dispatchEvent", hole_length_event));
+  const std::vector<std::string> expected_holed_names{"before-hole.txt"};
+  CHECK(guard_data.files == expected_holed_names);
+
   val negative_index_event = val::global("Event").new_(std::string{"ping"});
   guard_target_node.set("selectedIndex", -1);
   val empty_files = val::object();
