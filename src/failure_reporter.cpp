@@ -48,6 +48,8 @@ void FailureReporter::set_callback(FailureCallback callback) {
   std::set_terminate(terminate_through_shared_reporter);
 }
 
+void FailureReporter::reset() noexcept { callback_ = nullptr; }
+
 void FailureReporter::install_default() {
   if (!callback_) {
     callback_ = write_default_report;
@@ -81,5 +83,7 @@ FailureReporter& FailureReporter::shared() {
 void set_failure_callback(FailureCallback callback) {
   FailureReporter::shared().set_callback(std::move(callback));
 }
+
+void reset_failure_callback() { FailureReporter::shared().reset(); }
 
 }  // namespace graft

@@ -235,12 +235,19 @@ class Dom {
   // The current location as "path?query".
   virtual std::expected<std::string, DomError> current_url() const = 0;
 
-  // Attaches a capture-phase listener for event_name on node_id.
-  // One listener per (node, event type); repeated calls for the
-  // same pair replace the listener.
+  // Attaches a capture-phase listener for event_name on node_id, with
+  // the given passive mode. One listener per (node, event type);
+  // repeated calls for the same pair replace the listener and its
+  // passive mode.
   virtual std::expected<void, DomError> set_event_listener(DomNodeId node_id,
                                                            std::string_view event_name,
-                                                           DomEventListener listener) = 0;
+                                                           DomEventListener listener,
+                                                           bool passive = false) = 0;
+
+  // Detaches the listener for (node_id, event_name), if one is
+  // attached. Removing a pair with no listener is a successful no-op.
+  virtual std::expected<void, DomError> remove_event_listener(DomNodeId node_id,
+                                                              std::string_view event_name) = 0;
 };
 
 // Removes every child of host_id, whatever its kind.

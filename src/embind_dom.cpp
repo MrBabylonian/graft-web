@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "graft/failure_reporter.hpp"
+#include "graft/fetch_browser.hpp"
 
 namespace graft {
 
@@ -139,18 +140,31 @@ bool is_javascript_object(const val& value) {
   return !value.isNull() && value.typeOf().as<std::string>() == "object";
 }
 
+bool has_live_handler(const val& handler) {
+  return !handler.isUndefined() && !handler.isNull();
+}
+
+// A declared file-list length is untrusted: scan at most this many
+// entries even when the length claims more.
+constexpr std::uint32_t MAX_FILE_LIST_ENTRIES = 10000;
+
 std::vector<std::string> read_file_names(const val& target) {
   const val files = target["files"];
   if (!is_javascript_object(files)) {
     return {};
   }
-  const auto length = read_integer_property(files, "length");
-  if (!length || *length < 0) {
+  const auto length = read_unsigned_property(files, "length");
+  if (!length) {
     return {};
   }
+  const std::uint32_t scan_limit = std::min<std::uint32_t>(*length, MAX_FILE_LIST_ENTRIES);
   std::vector<std::string> file_names;
-  for (int index = 0; index < *length; ++index) {
+  for (std::uint32_t index = 0; index < scan_limit; ++index) {
     const val entry = files[index];
+    // An absent entry ends the list: later indices are not probed.
+    if (entry.isUndefined()) {
+      break;
+    }
     if (!is_javascript_object(entry)) {
       continue;
     }
@@ -247,6 +261,7 @@ void graft_notify_location_changed() {
 
 BrowserDom::BrowserDom() {
   live_browser_doms().push_back(this);
+  install_browser_fetch();
 }
 
 BrowserDom::~BrowserDom() {
@@ -298,6 +313,13 @@ std::expected<emscripten::val, DomError> BrowserDom::node(DomNodeId id) const {
     return std::unexpected(DomError{DomErrorKind::NodeNotFound, "unknown node id"});
   }
   return registry_[id.value];
+}
+
+void BrowserDom::detach_listener(const emscripten::val& target, const std::string& event_name,
+                                 const emscripten::val& handler) {
+  if (has_live_handler(handler)) {
+    target.call<void>("removeEventListener", event_name, handler, true);
+  }
 }
 
 DomNodeId BrowserDom::register_node(emscripten::val node) const {
@@ -480,7 +502,8 @@ std::expected<std::optional<NodeIdentity>, DomError> BrowserDom::node_identity(
 
 std::expected<void, DomError> BrowserDom::set_event_listener(DomNodeId node_id,
                                                              std::string_view event_name,
-                                                             DomEventListener listener) {
+                                                             DomEventListener listener,
+                                                             bool passive) {
   auto target = node(node_id);
   if (!target) return std::unexpected(target.error());
 
@@ -490,9 +513,7 @@ std::expected<void, DomError> BrowserDom::set_event_listener(DomNodeId node_id,
   // Replacement: detach the previous JS handler before parking a
   // new one, mirroring the Dom contract that set_event_listener
   // replaces any listener already attached for the type.
-  if (!attached.handler.isUndefined() && !attached.handler.isNull()) {
-    target->call<void>("removeEventListener", event_name_str, attached.handler, true);
-  }
+  detach_listener(*target, event_name_str, attached.handler);
 
   // The listener is told every node from the event target upwards
   // that carries one of this dom's identities (the attribute holds
@@ -532,8 +553,10 @@ std::expected<void, DomError> BrowserDom::set_event_listener(DomNodeId node_id,
 
   // Reuse the previous slot so the parked JS function name stays
   // stable across replacements; the table entry is overwritten in
-  // place. A fresh slot is allocated only on first attach, and the
-  // table is shared by every dom, so its size numbers them.
+  // place. A fresh slot is allocated only when there is no parked
+  // slot yet (first attach); removal keeps the entry, so a later
+  // attach reuses it. The table is shared by every dom, so its size
+  // numbers them.
   auto& table = listener_table();
   std::int32_t slot;
   if (attached.slot >= 0 && static_cast<std::size_t>(attached.slot) < table.size()) {
@@ -562,8 +585,37 @@ std::expected<void, DomError> BrowserDom::set_event_listener(DomNodeId node_id,
   attached.handler = handler;
   // The handle is all that needs the function from here on.
   global().delete_(parked_name);
-  target->call<void>(
-      "addEventListener", event_name_str, handler, true);
+  emscripten::val options = emscripten::val::global("Object").new_();
+  options.set("capture", true);
+  options.set("passive", passive);
+  target->call<void>("addEventListener", event_name_str, handler, options);
+  return {};
+}
+
+std::expected<void, DomError> BrowserDom::remove_event_listener(DomNodeId node_id,
+                                                                std::string_view event_name) {
+  auto target = node(node_id);
+  if (!target) return std::unexpected(target.error());
+
+  const std::string event_name_str{event_name};
+  const auto node_iterator = attached_listeners_.find(node_id);
+  if (node_iterator == attached_listeners_.end()) {
+    return {};
+  }
+  const auto listener_iterator = node_iterator->second.find(event_name_str);
+  if (listener_iterator == node_iterator->second.end()) {
+    return {};
+  }
+  AttachedListener& attached = listener_iterator->second;
+  // A second removal finds no live handler: a no-op, not a
+  // re-detach of a handler that is already gone.
+  if (!has_live_handler(attached.handler)) {
+    return {};
+  }
+  detach_listener(*target, event_name_str, attached.handler);
+  // Keep the entry and its parked slot, clearing only the handler,
+  // so a later attach reuses the slot instead of growing the table.
+  attached.handler = val::null();
   return {};
 }
 

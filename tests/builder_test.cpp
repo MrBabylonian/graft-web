@@ -195,3 +195,16 @@ TEST(Builder, ConvertsFloatingPointAndStringAttributeValuesToString) {
   EXPECT_EQ(element_node->attributes.at(0).value, std::optional<std::string>{"1.500000"});
   EXPECT_EQ(element_node->attributes.at(1).value, std::optional<std::string>{"graft"});
 }
+
+TEST(Builder, FragmentCollectsChildrenInOrder) {
+  const Node root = fragment({text_node("a"), element("p").child(text_node("b")).build()});
+  const auto* fragment_node = std::get_if<FragmentNode>(&root);
+  ASSERT_NE(fragment_node, nullptr);
+  ASSERT_EQ(fragment_node->children.size(), 2);
+  const auto* first = std::get_if<TextNode>(&fragment_node->children[0]);
+  ASSERT_NE(first, nullptr);
+  EXPECT_EQ(first->text_content, "a");
+  const auto* second = std::get_if<ElementNode>(&fragment_node->children[1]);
+  ASSERT_NE(second, nullptr);
+  EXPECT_EQ(second->tag_name, "p");
+}

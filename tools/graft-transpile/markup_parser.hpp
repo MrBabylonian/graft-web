@@ -10,6 +10,16 @@
 
 namespace graft::transpile {
 
+// A directive name recognised at a node start and the offset just past
+// its name.
+struct DirectiveMatch {
+  std::string_view name;
+  std::size_t end{0};
+};
+
+// True for the directive names recognised at a node start.
+[[nodiscard]] bool is_known_directive_name(std::string_view name);
+
 // Parses the inner text of one @markup{...} block and emits one
 // builder chain. source_offset is the 0-based byte offset of
 // markup.front() in the original source, used in error messages.
@@ -38,10 +48,28 @@ class MarkupParser {
     bool self_closing{false};
   };
 
-  [[nodiscard]] std::expected<std::string, TranspileError> parse_node(std::string_view foreign_namespace,
-                                                                        std::size_t depth) const;
+  // When stop_text_at_closing_brace is true, a '}' at this node's
+  // position ends the enclosing directive body instead of becoming
+  // text. Only the directive body's top level sets it.
+  [[nodiscard]] std::expected<std::string, TranspileError> parse_node(
+      std::string_view foreign_namespace, std::size_t depth,
+      bool stop_text_at_closing_brace = false) const;
   [[nodiscard]] std::expected<std::string, TranspileError> parse_element(std::string_view foreign_namespace,
                                                                           std::size_t depth) const;
+  [[nodiscard]] std::expected<std::string, TranspileError> parse_directive(
+      std::string_view foreign_namespace, std::size_t depth, DirectiveMatch directive) const;
+  // Rejects an @else that follows the current position only after a
+  // comment (whitespace alone has already been consumed by the
+  // caller): such an @else would otherwise be parsed as a text run
+  // instead of an error.
+  [[nodiscard]] std::expected<void, TranspileError> reject_comment_separated_else() const;
+  [[nodiscard]] std::expected<std::string, TranspileError> parse_parenthesized_header(
+      std::string_view directive_name) const;
+  [[nodiscard]] std::expected<std::string, TranspileError> parse_named_directive_argument(
+      std::string_view directive_name, std::string_view argument_name) const;
+  [[nodiscard]] std::expected<std::vector<std::string>, TranspileError> parse_directive_body(
+      std::string_view foreign_namespace, std::size_t depth, std::size_t directive_start) const;
+  [[nodiscard]] static std::string directive_body_node(const std::vector<std::string>& children);
   [[nodiscard]] std::expected<std::string, TranspileError> parse_dom_element(
       std::string_view tag_name, std::string_view foreign_namespace, std::size_t depth,
       std::size_t element_start) const;

@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>embind dom test</title></head>
+<body>
+<pre id="result">running</pre>
+<script type='module'>
+import createModule from '../build/wasm/embind_dom_test.js';
+await createModule();
+document.getElementById('result').textContent =
+  globalThis._result || 'no result published';
+window.__wasmDone = true;
+</script>
+</body>
+</html>

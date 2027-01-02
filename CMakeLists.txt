@@ -67,6 +67,7 @@ endfunction()
 # runs through node against the wasm module built alongside.
 function(graft_add_transpiled_browser_module module_name component_source main_source)
   set(generated_source "${CMAKE_CURRENT_BINARY_DIR}/${module_name}_gen.cpp")
+  get_filename_component(component_directory "${component_source}" DIRECTORY)
   if(CMAKE_CROSSCOMPILING)
     set(transpile_command
       node "${CMAKE_CURRENT_BINARY_DIR}/graft-transpile.js"
@@ -80,6 +81,7 @@ function(graft_add_transpiled_browser_module module_name component_source main_s
     DEPENDS graft-transpile "${component_source}"
     COMMENT "Transpiling ${component_source}")
   graft_add_browser_module(${module_name} "${generated_source}" "${main_source}")
+  target_include_directories(${module_name} PRIVATE "${component_directory}")
 endfunction()
 
 if(GRAFT_ENABLE_EMBIND)
@@ -87,10 +89,29 @@ if(GRAFT_ENABLE_EMBIND)
     message(WARNING "GRAFT_ENABLE_EMBIND is set but the target is not Emscripten; "
                     "the Embind Dom implementation is not built")
   else()
-    add_library(graft_embind_dom src/embind_dom.cpp)
+    add_library(graft_embind_dom src/embind_dom.cpp src/fetch_browser.cpp)
     target_link_libraries(graft_embind_dom PUBLIC graft)
     # Embind's val/emval runtime lives in this system library.
     target_link_options(graft_embind_dom PUBLIC "SHELL:-lembind")
+
+    # Browser worker transport and the worker module entry point; only
+    # wasm builds see these files.
+    add_library(graft_embind_worker src/worker_browser.cpp)
+    target_link_libraries(graft_embind_worker PUBLIC graft)
+    target_link_options(graft_embind_worker PUBLIC "SHELL:-lembind")
+
+    function(graft_add_worker_module module_name)
+      add_executable(${module_name} ${ARGN})
+      target_link_libraries(${module_name} PRIVATE graft_embind_worker)
+      set_target_properties(${module_name} PROPERTIES
+        OUTPUT_NAME ${module_name}
+        SUFFIX ".mjs")
+      target_link_options(${module_name} PRIVATE
+        "SHELL:-sUSE_PTHREADS=0"
+        "SHELL:-sMODULARIZE=1"
+        "SHELL:-sEXPORT_ES6=1"
+        "SHELL:-sEXPORTED_RUNTIME_METHODS=callMain")
+    endfunction()
 
     # The Embind Dom test is a wasm module loaded by a real browser
     # (Playwright/Chromium); Emscripten's node shell has no DOM.
@@ -118,6 +139,17 @@ if(GRAFT_ENABLE_EMBIND)
       "${CMAKE_CURRENT_SOURCE_DIR}/examples/event_data/components.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/examples/event_data/main.cpp")
 
+    # The directives example: conditionals, loops, fragments, portals,
+    # suspense and element refs in one @markup block.
+    graft_add_transpiled_browser_module(directives_example
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/directives/components.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/directives/main.cpp")
+
+    # The passive listeners example: builder-API only (element().event
+    # with the passive flag, portal()), so a plain browser module.
+    graft_add_browser_module(passive_listeners_example
+      examples/passive_listeners/main.cpp)
+
     # The hydration example: server-renders in wasm, lets the browser
     # parse the markup, then hydrates it.
     graft_add_browser_module(hydration_example examples/hydration/main.cpp)
@@ -130,6 +162,31 @@ if(GRAFT_ENABLE_EMBIND)
     graft_add_browser_module(router_example
       "${CMAKE_CURRENT_SOURCE_DIR}/examples/router/components.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/examples/router/main.cpp")
+
+    # The workers example: the Fibonacci service runs in a real worker
+    # module while the component accepts ticks on the main thread.
+    graft_add_worker_module(fib_worker
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/workers/fib_worker.cpp")
+    graft_add_transpiled_browser_module(workers_example
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/workers/components.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/workers/main.cpp")
+    target_link_libraries(workers_example PRIVATE graft_embind_worker)
+    target_include_directories(fib_worker PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/workers")
+    target_include_directories(workers_example PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/workers")
+
+    # The fetch example: an effect starts a fetch task and cancels it
+    # when the request changes.
+    graft_add_transpiled_browser_module(fetch_example
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/fetch/components.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/fetch/main.cpp")
+
+    # The async example: use_task over fetch inside one Suspense
+    # boundary, with the mode driving the dependency.
+    graft_add_transpiled_browser_module(async_example
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/async/components.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/async/main.cpp")
   endif()
 endif()
 
@@ -137,7 +194,9 @@ if(GRAFT_BUILD_TESTS)
   find_package(GTest REQUIRED)
   enable_testing()
   add_executable(graft_tests
+    tests/async_hook_test.cpp
     tests/worker_service_test.cpp
+    tests/worker_hook_test.cpp
     tests/mounted_app_test.cpp
     tests/builder_test.cpp
     tests/dom_test.cpp
@@ -153,6 +212,7 @@ if(GRAFT_BUILD_TESTS)
     tests/runtime_test.cpp
     tests/server_renderer_test.cpp
     tests/suspense_test.cpp
+    tests/task_test.cpp
     tests/transpiler_test.cpp)
   target_link_libraries(graft_tests PRIVATE graft_transpile_core GTest::gtest_main)
   add_test(NAME graft_tests COMMAND graft_tests)

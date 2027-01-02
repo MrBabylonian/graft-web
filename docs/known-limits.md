@@ -1,9 +1,10 @@
 # Known limits
 
-1. **Nothing awaits async work for you.** `PendingWork` is the building
-   block: a component calls `suspend(pending_work)`, and the code doing
-   the work calls `complete()`. A boundary waits for as long as
-   `complete()` is not called.
+1. **Async work through a task hook.** `use_task` starts a task and
+   suspends the component through `PendingWork` until the task
+   finishes, then exposes its value or captured error. Changing the
+   dependency list cancels the old task, and a stale result is not
+   delivered.
 2. **Hydration: a client may not suspend over server content.** When the
    server rendered a boundary's children, the client's first render of
    them must not suspend. It renders nothing, so the server's markup has
@@ -27,30 +28,32 @@
 7. **Updating or removing the app.** Event handlers and effect bodies may
    do either. Render functions and effect cleanups must not: they run
    while the tree is being walked.
-8. **Passive listeners.** The passive flag is recorded but not applied.
-9. **What makes two components the same.** The callable's type, plus the
+8. **What makes two components the same.** The callable's type, plus the
    address for a plain function. A helper that wraps different functions
    in one lambda gives them one type: set different keys on their nodes.
    A hook that finds another type in its slot throws `std::logic_error`.
-10. **A throwing render or effect.** The exception goes to whoever started
-    the work: `mount`, `update` or the event. From a browser event or
-    animation frame it goes to the failure callback and the program calls
-    abort, though the browser still delivers later events. What a failed
-    first mount had already rendered stays on the page. While another
-    exception is unwinding, queued renders wait for the next event or
-    update. Work started by a destructor cannot reach a caller: what it
-    throws ends in the failure callback. A JavaScript error passes to the
-    page and is not reported.
-11. **Mounting into SVG.** Namespaces come from the app's own tree. A
+9. **A throwing render or effect.** The exception goes to whoever started
+   the work: `mount`, `update` or the event. From a browser event or
+   animation frame it goes to the failure callback and the program calls
+   abort, though the browser still delivers later events. What a failed
+   first mount had already rendered stays on the page. While another
+   exception is unwinding, queued renders wait for the next event or
+   update. Work started by a destructor cannot reach a caller: what it
+   throws ends in the failure callback. A JavaScript error passes to the
+   page and is not reported.
+10. **Mounting into SVG.** Namespaces come from the app's own tree. A
     portal or mount whose target is an SVG element creates HTML elements
     unless they declare the namespace.
-12. **`foreignObject` behind a component.** `graft-transpile` writes the
+11. **`foreignObject` behind a component.** `graft-transpile` writes the
     SVG namespace on markup passed to a component inside `<svg>`, so a
     component that wraps it in `foreignObject` still gets SVG elements.
-13. **Context from markup.** `use_context` reads what components provide
-    with `provide_context`, not the values of the `Provide` markup node.
-14. **Tables.** An HTML parser adds `<tbody>` around rows written straight
+12. **Markup context.** `use_context` reads the values of `Provide`
+    markup nodes as well as values components publish with
+    `provide_context`. The nearest provider wins, and the reconciler,
+    server renderer and hydration agree. A changed value reaches
+    descendants on their next reconciliation.
+13. **Tables.** An HTML parser adds `<tbody>` around rows written straight
     inside `<table>`, so hydrating such a server render fails. Write the
     `<tbody>` yourself.
-15. **Portals under a waiting boundary.** A portal's content stays on the
+14. **Portals under a waiting boundary.** A portal's content stays on the
     page, showing its last output, while its boundary shows the fallback.

@@ -12,6 +12,7 @@
 
 #include "graft/dom.hpp"
 #include "graft/embind_dom.hpp"
+#include "graft/fetch_browser.hpp"
 
 using namespace graft;
 using emscripten::val;
@@ -43,7 +44,17 @@ static void publish(const std::string& text) {
   } while (0)
 
 int main() {
+  // Nothing installs a source before main runs, so this first call
+  // returns true and installs the one browser source.
+  CHECK(graft::install_browser_fetch());
+
   BrowserDom dom;
+
+  // BrowserDom construction calls install_browser_fetch() too and
+  // ignores its return, so both calls return false: the same source
+  // stays installed and is not replaced.
+  CHECK(!graft::install_browser_fetch());
+  CHECK(!graft::install_browser_fetch());
 
   // Element creation with and without namespace.
   auto div = dom.create_element("div", std::nullopt);
@@ -660,6 +671,54 @@ int main() {
   CHECK(guard_target_node.call<bool>("dispatchEvent", fractional_length_event));
   CHECK(guard_data.files.empty());
 
+  val huge_length_event = val::global("Event").new_(std::string{"ping"});
+  val sparse_files = val::object();
+  sparse_files.set("length", std::numeric_limits<std::uint32_t>::max());
+  val first_sparse_file = val::object();
+  first_sparse_file.set("name", std::string{"first.txt"});
+  val second_sparse_file = val::object();
+  second_sparse_file.set("name", std::string{"second.txt"});
+  sparse_files.set("0", first_sparse_file);
+  sparse_files.set("1", second_sparse_file);
+  guard_target_node.set("files", sparse_files);
+  CHECK(guard_target_node.call<bool>("dispatchEvent", huge_length_event));
+  const std::vector<std::string> expected_sparse_names{"first.txt", "second.txt"};
+  CHECK(guard_data.files == expected_sparse_names);
+
+  val capped_length_event = val::global("Event").new_(std::string{"ping"});
+  val capped_files = val::object();
+  capped_files.set("length", 10001);
+  for (int entry_index = 0; entry_index <= 10000; ++entry_index) {
+    val capped_entry = val::object();
+    capped_entry.set("name", std::string{"file-"} + std::to_string(entry_index) + ".txt");
+    capped_files.set(std::to_string(entry_index), capped_entry);
+  }
+  guard_target_node.set("files", capped_files);
+  CHECK(guard_target_node.call<bool>("dispatchEvent", capped_length_event));
+  CHECK(guard_data.files.size() == 10000);
+  CHECK(guard_data.files.front() == "file-0.txt");
+  CHECK(guard_data.files.back() == "file-9999.txt");
+
+  // An absent entry ends the scan even when later indices are
+  // present: index 1 is left unset, so only the index-0 name is
+  // reported, not the names at indices 2 and 3.
+  val hole_length_event = val::global("Event").new_(std::string{"ping"});
+  val holed_files = val::object();
+  holed_files.set("length", 4);
+  val before_hole_file = val::object();
+  before_hole_file.set("name", std::string{"before-hole.txt"});
+  val after_hole_first_file = val::object();
+  after_hole_first_file.set("name", std::string{"after-hole-first.txt"});
+  val after_hole_second_file = val::object();
+  after_hole_second_file.set("name", std::string{"after-hole-second.txt"});
+  holed_files.set("0", before_hole_file);
+  holed_files.set("2", after_hole_first_file);
+  holed_files.set("3", after_hole_second_file);
+  guard_target_node.set("files", holed_files);
+  CHECK(guard_target_node.call<bool>("dispatchEvent", hole_length_event));
+  const std::vector<std::string> expected_holed_names{"before-hole.txt"};
+  CHECK(guard_data.files == expected_holed_names);
+
   val negative_index_event = val::global("Event").new_(std::string{"ping"});
   guard_target_node.set("selectedIndex", -1);
   val empty_files = val::object();
@@ -741,6 +800,88 @@ int main() {
 
   // Removing a node that is not there is an error, not a JS throw.
   CHECK(!dom.remove_child(*outer, *field).has_value());
+
+  // EmbindDom.PassiveWheelListenerDoesNotCancelDefault: a passive
+  // listener cannot cancel the default, a non-passive one can.
+  // dispatchEvent returns false exactly when the default was
+  // canceled.
+  auto passive_root = dom.create_element("div", std::nullopt);
+  auto nonpassive_root = dom.create_element("div", std::nullopt);
+  CHECK(passive_root.has_value() && nonpassive_root.has_value());
+  int passive_fired = 0;
+  int nonpassive_fired = 0;
+  CHECK(dom.set_event_listener(
+            *passive_root, "wheel",
+            [&passive_fired](const std::vector<DomNodeId>&, EventData) {
+              ++passive_fired;
+              return EventOutcome{.prevents_default = true};
+            },
+            true)
+            .has_value());
+  CHECK(dom.set_event_listener(
+            *nonpassive_root, "wheel",
+            [&nonpassive_fired](const std::vector<DomNodeId>&, EventData) {
+              ++nonpassive_fired;
+              return EventOutcome{.prevents_default = true};
+            },
+            false)
+            .has_value());
+  // The WheelEvent constructor takes an options object; build it
+  // with cancelable and bubbles set so preventDefault is in play.
+  auto cancelable_wheel = []() {
+    val options = val::object();
+    options.set("cancelable", true);
+    options.set("bubbles", true);
+    return val::global("WheelEvent").new_(std::string{"wheel"}, options);
+  };
+  CHECK(dom.node_val(*passive_root).call<bool>("dispatchEvent", cancelable_wheel()));
+  CHECK(passive_fired == 1);
+  CHECK(!dom.node_val(*nonpassive_root).call<bool>("dispatchEvent", cancelable_wheel()));
+  CHECK(nonpassive_fired == 1);
+  CHECK(dom.remove_event_listener(*nonpassive_root, "wheel").has_value());
+  CHECK(dom.node_val(*nonpassive_root).call<bool>("dispatchEvent", cancelable_wheel()));
+  CHECK(nonpassive_fired == 1);
+
+  // Replacing a listener on the same (node, event type) with a new
+  // passive mode applies the new mode: the passive one cannot cancel
+  // the default, and its non-passive replacement can, while the old
+  // handler stops firing.
+  auto replace_root = dom.create_element("div", std::nullopt);
+  CHECK(replace_root.has_value());
+  page_body.call<void>("appendChild", dom.node_val(*replace_root));
+  int replace_calls = 0;
+  auto prevent_default = [&replace_calls](const std::vector<DomNodeId>&, EventData) {
+    ++replace_calls;
+    return EventOutcome{.prevents_default = true};
+  };
+  CHECK(dom.set_event_listener(*replace_root, "wheel", prevent_default, true).has_value());
+  CHECK(dom.node_val(*replace_root).call<bool>("dispatchEvent", cancelable_wheel()));
+  CHECK(replace_calls == 1);
+  CHECK(dom.set_event_listener(*replace_root, "wheel", prevent_default, false).has_value());
+  CHECK(!dom.node_val(*replace_root).call<bool>("dispatchEvent", cancelable_wheel()));
+  CHECK(replace_calls == 2);
+
+  // Removing then re-attaching a listener keeps its parked slot:
+  // the first attach fires once, the removed listener fires no
+  // more, a second removal is a no-op, and the re-attached
+  // listener fires exactly once per click.
+  auto reattach_root = dom.create_element("div", std::nullopt);
+  CHECK(reattach_root.has_value());
+  page_body.call<void>("appendChild", dom.node_val(*reattach_root));
+  int reattach_calls = 0;
+  auto count_reattach = listening([&reattach_calls](const std::vector<DomNodeId>&, EventData) {
+    ++reattach_calls;
+  });
+  CHECK(dom.set_event_listener(*reattach_root, "click", count_reattach).has_value());
+  dom.node_val(*reattach_root).call<void>("click");
+  CHECK(reattach_calls == 1);
+  CHECK(dom.remove_event_listener(*reattach_root, "click").has_value());
+  CHECK(dom.remove_event_listener(*reattach_root, "click").has_value());
+  dom.node_val(*reattach_root).call<void>("click");
+  CHECK(reattach_calls == 1);
+  CHECK(dom.set_event_listener(*reattach_root, "click", count_reattach).has_value());
+  dom.node_val(*reattach_root).call<void>("click");
+  CHECK(reattach_calls == 2);
 
   publish(failure_.empty() ? "embind_dom_test: PASS" : failure_);
   return failure_.empty() ? 0 : 1;
