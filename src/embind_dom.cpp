@@ -553,9 +553,10 @@ std::expected<void, DomError> BrowserDom::set_event_listener(DomNodeId node_id,
 
   // Reuse the previous slot so the parked JS function name stays
   // stable across replacements; the table entry is overwritten in
-  // place. A fresh slot is allocated when there is no live parked
-  // slot (first attach, or after removal erased the entry); the
-  // table is shared by every dom, so its size numbers them.
+  // place. A fresh slot is allocated only when there is no parked
+  // slot yet (first attach); removal keeps the entry, so a later
+  // attach reuses it. The table is shared by every dom, so its size
+  // numbers them.
   auto& table = listener_table();
   std::int32_t slot;
   if (attached.slot >= 0 && static_cast<std::size_t>(attached.slot) < table.size()) {
@@ -582,7 +583,6 @@ std::expected<void, DomError> BrowserDom::set_event_listener(DomNodeId node_id,
   const std::string parked_name = "__graft_listener_fn_" + std::to_string(slot);
   val handler = val::global(parked_name.c_str());
   attached.handler = handler;
-  attached.passive = passive;
   // The handle is all that needs the function from here on.
   global().delete_(parked_name);
   emscripten::val options = emscripten::val::global("Object").new_();
@@ -607,11 +607,15 @@ std::expected<void, DomError> BrowserDom::remove_event_listener(DomNodeId node_i
     return {};
   }
   AttachedListener& attached = listener_iterator->second;
-  detach_listener(*target, event_name_str, attached.handler);
-  node_iterator->second.erase(listener_iterator);
-  if (node_iterator->second.empty()) {
-    attached_listeners_.erase(node_iterator);
+  // A second removal finds no live handler: a no-op, not a
+  // re-detach of a handler that is already gone.
+  if (!has_live_handler(attached.handler)) {
+    return {};
   }
+  detach_listener(*target, event_name_str, attached.handler);
+  // Keep the entry and its parked slot, clearing only the handler,
+  // so a later attach reuses the slot instead of growing the table.
+  attached.handler = val::null();
   return {};
 }
 

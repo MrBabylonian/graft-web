@@ -755,3 +755,33 @@ TEST(EventDispatch, RemovingLastPassiveHandlerRemovesPassiveListener) {
   EXPECT_FALSE(mounted.dom.has_listener(button, "wheel"));
   EXPECT_EQ(mounted.dom.listener_is_passive(button, "wheel"), std::nullopt);
 }
+
+TEST(EventDispatch, PassiveFlagIsDecidedPerCaptureRootAcrossAPortal) {
+  FakeDom fake_dom;
+
+  auto parent_result = fake_dom.create_element("main", std::nullopt);
+  ASSERT_TRUE(parent_result.has_value());
+  auto host_result = fake_dom.create_element("section", std::nullopt);
+  ASSERT_TRUE(host_result.has_value());
+
+  Reconciler reconciler{fake_dom};
+  Node tree = element("div")
+                  .event("wheel", [](Event&) {}, true)
+                  .child(portal(element("button").event("wheel", [](Event&) {}).build(),
+                                *host_result))
+                  .build();
+  ASSERT_TRUE(reconciler.mount(std::move(tree), *parent_result).has_value());
+
+  // The portal breaks the capture root: the div answers for its own
+  // zone and the portal's button for its own. Each listener takes
+  // the passive flag of its own zone only, so the non-passive
+  // binding in the portal must not make the div's listener
+  // non-passive, nor the div's passive binding make the button's
+  // listener passive.
+  const DomNodeId passive_root = fake_dom.find_node(*parent_result)->child_ids.front();
+  const DomNodeId non_passive_root = fake_dom.find_node(*host_result)->child_ids.front();
+  EXPECT_TRUE(fake_dom.has_listener(passive_root, "wheel"));
+  EXPECT_TRUE(fake_dom.has_listener(non_passive_root, "wheel"));
+  EXPECT_EQ(fake_dom.listener_is_passive(passive_root, "wheel"), std::optional<bool>{true});
+  EXPECT_EQ(fake_dom.listener_is_passive(non_passive_root, "wheel"), std::optional<bool>{false});
+}
