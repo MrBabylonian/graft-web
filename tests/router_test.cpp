@@ -210,6 +210,68 @@ TEST(UrlComponent, RoundTripsThroughEncoding) {
   EXPECT_EQ(encode_query({{"q", "a b"}, {"page", "2"}}), "q=a%20b&page=2");
 }
 
+TEST(LocationListenerRegistry, MovedFromRegistryBehavesAsEmptyRegistry) {
+  LocationListenerRegistry source;
+  int original_calls = 0;
+  const LocationListenerId original_id =
+      source.add([&original_calls] { ++original_calls; });
+  EXPECT_EQ(source.size(), 1);
+
+  LocationListenerRegistry moved(std::move(source));
+  EXPECT_TRUE(source.empty());
+  EXPECT_EQ(source.size(), 0);
+  source.notify();
+  EXPECT_EQ(original_calls, 0);
+
+  source.remove(original_id);
+  source.remove(999);
+  int source_calls = 0;
+  const LocationListenerId source_id = source.add([&source_calls] { ++source_calls; });
+  EXPECT_EQ(source.size(), 1);
+  source.notify();
+  EXPECT_EQ(source_calls, 1);
+  source.remove(source_id);
+  EXPECT_TRUE(source.empty());
+  source.notify();
+  EXPECT_EQ(source_calls, 1);
+
+  moved.notify();
+  EXPECT_EQ(original_calls, 1);
+
+  LocationListenerRegistry assigned_source;
+  int assigned_original_calls = 0;
+  const LocationListenerId assigned_original_id =
+      assigned_source.add([&assigned_original_calls] { ++assigned_original_calls; });
+  EXPECT_EQ(assigned_original_id, LocationListenerId{1});
+  LocationListenerRegistry assigned;
+  int assigned_old_calls = 0;
+  const LocationListenerId assigned_old_id =
+      assigned.add([&assigned_old_calls] { ++assigned_old_calls; });
+  EXPECT_EQ(assigned_old_id, LocationListenerId{1});
+
+  assigned = std::move(assigned_source);
+  EXPECT_TRUE(assigned_source.empty());
+  EXPECT_EQ(assigned_source.size(), 0);
+  assigned_source.notify();
+  EXPECT_EQ(assigned_original_calls, 0);
+
+  assigned_source.remove(999);
+  int assigned_source_calls = 0;
+  const LocationListenerId assigned_source_id =
+      assigned_source.add([&assigned_source_calls] { ++assigned_source_calls; });
+  EXPECT_EQ(assigned_source.size(), 1);
+  assigned_source.notify();
+  EXPECT_EQ(assigned_source_calls, 1);
+  assigned_source.remove(assigned_source_id);
+  EXPECT_TRUE(assigned_source.empty());
+  assigned_source.notify();
+  EXPECT_EQ(assigned_source_calls, 1);
+
+  assigned.notify();
+  EXPECT_EQ(assigned_original_calls, 1);
+  EXPECT_EQ(assigned_old_calls, 0);
+}
+
 TEST(DomLocation, NotifiesSubscribersAndRemovesThem) {
   test::FakeDom dom;
   int first_calls = 0;
