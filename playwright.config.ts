@@ -1,6 +1,6 @@
 import { defineConfig } from '@playwright/test';
 
-const serve_repo_root = (port: number) => ({
+const serveRepoRoot = (port: number) => ({
   command: `python3 -m http.server ${port} --bind 127.0.0.1`,
   port,
   reuseExistingServer: false,
@@ -9,5 +9,5 @@ const serve_repo_root = (port: number) => ({
 export default defineConfig({
   testDir: './e2e',
   use: { headless: true },
-  webServer: [serve_repo_root(8123), serve_repo_root(8124)],
+  webServer: [serveRepoRoot(8123), serveRepoRoot(8124)],
 });
