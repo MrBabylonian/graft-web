@@ -113,15 +113,15 @@ class BrowserDom final : public Dom {
   mutable std::vector<emscripten::val> registry_;
 
   // Live capture listeners per node, keyed by event name. Tracks the
-  // JS handler, the parked slot id, and the passive flag applied at
-  // attach so a replacement can detach the previous handler and reuse
-  // its existing slot.
+  // JS handler and the parked slot id so a replacement can detach
+  // the previous handler and reuse its existing slot. Removal keeps
+  // the entry and clears the handler, so a later attach reuses the
+  // slot instead of growing the parked table.
   struct AttachedListener {
     emscripten::val handler;
     // Negative until the first attach allocates one; a map entry is
     // created value-initialised, and zero is a real slot.
     std::int32_t slot{-1};
-    bool passive{false};
   };
   std::map<DomNodeId, std::map<std::string, AttachedListener>> attached_listeners_;
 

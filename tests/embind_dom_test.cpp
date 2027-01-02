@@ -802,6 +802,28 @@ int main() {
   CHECK(!dom.node_val(*replace_root).call<bool>("dispatchEvent", cancelable_wheel()));
   CHECK(replace_calls == 2);
 
+  // Removing then re-attaching a listener keeps its parked slot:
+  // the first attach fires once, the removed listener fires no
+  // more, a second removal is a no-op, and the re-attached
+  // listener fires exactly once per click.
+  auto reattach_root = dom.create_element("div", std::nullopt);
+  CHECK(reattach_root.has_value());
+  page_body.call<void>("appendChild", dom.node_val(*reattach_root));
+  int reattach_calls = 0;
+  auto count_reattach = listening([&reattach_calls](const std::vector<DomNodeId>&, EventData) {
+    ++reattach_calls;
+  });
+  CHECK(dom.set_event_listener(*reattach_root, "click", count_reattach).has_value());
+  dom.node_val(*reattach_root).call<void>("click");
+  CHECK(reattach_calls == 1);
+  CHECK(dom.remove_event_listener(*reattach_root, "click").has_value());
+  CHECK(dom.remove_event_listener(*reattach_root, "click").has_value());
+  dom.node_val(*reattach_root).call<void>("click");
+  CHECK(reattach_calls == 1);
+  CHECK(dom.set_event_listener(*reattach_root, "click", count_reattach).has_value());
+  dom.node_val(*reattach_root).call<void>("click");
+  CHECK(reattach_calls == 2);
+
   publish(failure_.empty() ? "embind_dom_test: PASS" : failure_);
   return failure_.empty() ? 0 : 1;
 }
