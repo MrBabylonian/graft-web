@@ -30,7 +30,6 @@ std::uint64_t ensure_client_connection(const std::shared_ptr<ClientSharedState>&
     return shared_connection_id;
   }
   // A new worker: Dedicated, or the first client of a Shared one.
-  const std::uint64_t connection_id = shared->next_connection_id++;
   std::weak_ptr<ClientSharedState> weak_shared = shared;
   auto connection = shared->transport->spawn(
       shared->service_type, shared->sharing,
@@ -40,6 +39,14 @@ std::uint64_t ensure_client_connection(const std::shared_ptr<ClientSharedState>&
           route_worker_output(*live_shared, std::move(output));
         }
       });
+  if (!connection) {
+    // A failed spawn (no builder registered) is not a connection: record
+    // nothing, so the next send retries the spawn instead of reusing a
+    // cached null. Connection id 0 is the no-connection sentinel and
+    // send_over_connection drops envelopes carrying it.
+    return 0;
+  }
+  const std::uint64_t connection_id = shared->next_connection_id++;
   shared->connections.emplace(connection_id, std::move(connection));
   shared->client_connection[client_id] = connection_id;
   return connection_id;

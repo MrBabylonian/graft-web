@@ -165,8 +165,7 @@ static_assert(graft::MessageCodec<Stop>);
 
 using DeliveredOutput = std::pair<std::uint64_t, graft::Envelope>;
 
-std::shared_ptr<graft::FakeWorkerTransport> counter_fake() {
-  auto fake = std::make_shared<graft::FakeWorkerTransport>();
+void register_counter_builder(const std::shared_ptr<graft::FakeWorkerTransport>& fake) {
   fake->set_worker_builder(
       std::type_index(typeid(CounterService)),
       [](std::function<void(graft::Envelope)> on_output) {
@@ -174,6 +173,11 @@ std::shared_ptr<graft::FakeWorkerTransport> counter_fake() {
         worker->push_output = std::move(on_output);
         return worker;
       });
+}
+
+std::shared_ptr<graft::FakeWorkerTransport> counter_fake() {
+  auto fake = std::make_shared<graft::FakeWorkerTransport>();
+  register_counter_builder(fake);
   return fake;
 }
 
@@ -550,6 +554,54 @@ TEST(ServiceTest, SendOverMissingBuilderIsNoOp) {
   EXPECT_NO_THROW(handle.send(Ping{1}));
   EXPECT_EQ(fake->spawn_records().size(), 1u);
   EXPECT_TRUE(fake->workers().empty());
+}
+
+// Label: behaviour-change — RED on base: a failed spawn is cached as the
+// client's connection, so the retry after registration never spawns.
+TEST(ServiceTest, SharedSendRetriesSpawnAfterUnregisteredService) {
+  auto fake = std::make_shared<graft::FakeWorkerTransport>();
+  // No builder registered for CounterService: spawn returns nullptr.
+  auto client = graft::WorkerClient<CounterService>::create<Ping, Stop>(fake, graft::WorkerSharing::Shared);
+  auto handle = client->handle();
+
+  EXPECT_NO_THROW(handle.send(Ping{1}));
+  EXPECT_EQ(fake->spawn_records().size(), 1u);
+  EXPECT_TRUE(fake->workers().empty());
+  EXPECT_TRUE(client->shared_state().client_connection.empty());
+  EXPECT_TRUE(client->shared_state().connections.empty());
+
+  register_counter_builder(fake);
+  handle.send(Ping{2});
+
+  EXPECT_EQ(fake->spawn_records().size(), 2u);
+  ASSERT_EQ(fake->workers().size(), 1u);
+  const auto& received = fake->workers()[0]->received;
+  ASSERT_EQ(received.size(), 1u);
+  EXPECT_EQ(received[0].payload, "{\"sequence\":2}");
+}
+
+// Label: behaviour-change — RED on base: the dispatcher captures the
+// connection id at creation, so a failed spawn is never retried.
+TEST(ServiceTest, DispatcherCreatedBeforeRegistrationRetriesOnInvocation) {
+  auto fake = std::make_shared<graft::FakeWorkerTransport>();
+  // No builder registered for CounterService: spawn returns nullptr.
+  auto client = graft::WorkerClient<CounterService>::create<Ping, Stop>(fake, graft::WorkerSharing::Shared);
+
+  const auto dispatch_ping = client->template dispatcher<Ping>();
+  EXPECT_TRUE(fake->spawn_records().empty());
+
+  EXPECT_NO_THROW(dispatch_ping(Ping{1}));
+  EXPECT_EQ(fake->spawn_records().size(), 1u);
+  EXPECT_TRUE(fake->workers().empty());
+
+  register_counter_builder(fake);
+  dispatch_ping(Ping{2});
+
+  EXPECT_EQ(fake->spawn_records().size(), 2u);
+  ASSERT_EQ(fake->workers().size(), 1u);
+  const auto& received = fake->workers()[0]->received;
+  ASSERT_EQ(received.size(), 1u);
+  EXPECT_EQ(received[0].payload, "{\"sequence\":2}");
 }
 
 TEST(ServiceTest, LastClientDropTerminatesTheWorker) {
