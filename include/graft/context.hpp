@@ -5,7 +5,6 @@
 #include <optional>
 #include <typeindex>
 #include <utility>
-#include <vector>
 
 #include "graft/hooks.hpp"
 #include "graft/scope.hpp"
